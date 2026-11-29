@@ -4,7 +4,9 @@ const rl = @import("raylib");
 const BspRaw = @import("../bsp/raw.zig").BspRaw;
 const BspRenderer = @import("renderer.zig").DiffLightRenderer;
 
-const Collision = @import("../bsp/collision.zig").StaticCollisionMap;
+const collision = @import("../bsp/collision.zig");
+const BspCollision = collision.BspCollision;
+const ContentsFlags = collision.ContentsFlags;
 
 const camera = @import("camera.zig");
 
@@ -24,7 +26,7 @@ pub fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
     defer rl.unloadRenderTexture(target);
     rl.setTextureFilter(target.texture, .point);
 
-    const bsp_raw = try BspRaw.load(allocator, io, "assets/maps/q3dm11.bsp");
+    const bsp_raw = try BspRaw.load(allocator, io, "assets/maps/q3dm3.bsp");
     defer bsp_raw.unload(allocator);
 
     const renderer = try BspRenderer.init(allocator, io, bsp_raw);
@@ -33,8 +35,8 @@ pub fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
     renderer.setDiffTexFilter(.bilinear);
     renderer.setDiffTexFilter(.anisotropic_4x);
 
-    const collision = try Collision.init(allocator, .fromBspRaw(bsp_raw));
-    defer collision.deinit(allocator);
+    const bsp_collision = try BspCollision.init(allocator, .fromBspRaw(bsp_raw));
+    defer bsp_collision.deinit(allocator);
 
     // TODO: Create raylib-dependent Camera object?
     var cam = rl.Camera{
@@ -72,6 +74,8 @@ pub fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
 
             rl.clearBackground(.dark_green);
             renderer.render(null, null);
+
+            try drawAABBCandidates(allocator, bsp_collision, cam.position, 32);
         }
 
         // Draw Screen
@@ -109,13 +113,39 @@ pub fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
                 .white,
             );
 
-            const contents_flags = collision.pointContents(cam.position.toFloatV().v);
+            
+
+            const contents_flags = bsp_collision.pointContents(cam.position.toFloatV().v, 0);
             drawContentsFlags(contents_flags, 64);
         }
     }
 }
 
-fn drawContentsFlags(contents_flags: Collision.ContentsFlags, fontsize: i32) void {    
+fn drawAABBCandidates(allocator: std.mem.Allocator, bsp_collision: BspCollision, position: rl.Vector3, size: u32) !void {
+    rl.gl.rlDisableDepthTest();
+    defer rl.gl.rlEnableDepthTest();
+    const r = @as(f32, @floatFromInt(size)) / 2.0;
+    const mins = position.subtractValue(r).toFloatV().v;
+    const maxs = position.addValue(r).toFloatV().v;
+
+    rl.drawBoundingBox(.{.min = .init(mins[0], mins[1], mins[2]), .max = .init(maxs[0], maxs[1], maxs[2])}, .red);
+
+    const aabbs = try bsp_collision.TEST_getAABBCandidate(allocator, mins, maxs);
+    defer allocator.free(aabbs);
+
+    const aabb_string = try std.fmt.allocPrintSentinel(allocator, "aabb count: {d}", .{aabbs.len}, 0);
+    defer allocator.free(aabb_string);
+    rl.setWindowTitle(aabb_string);
+
+    for (aabbs) |aabb| {
+        const aabb_mins = rl.Vector3.init( aabb[0][0], aabb[0][1], aabb[0][2] );
+        const aabb_maxs = rl.Vector3.init( aabb[1][0], aabb[1][1], aabb[1][2] );
+
+        rl.drawBoundingBox(.{ .min = aabb_mins, .max = aabb_maxs }, .yellow);
+    }
+}
+
+fn drawContentsFlags(contents_flags: ContentsFlags, fontsize: i32) void {    
     var line: i32 = 0;
     if (contents_flags.solid) {
         rl.drawText("SOLID", 0, fontsize * line, fontsize, .beige);
