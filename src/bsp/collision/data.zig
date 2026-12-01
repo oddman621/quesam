@@ -96,21 +96,10 @@ pub const PlaneAxial = enum {
     non_axial,
 };
 
-pub const Sign = enum {
-    positive, negative,
-};
-
-pub const PlaneSign = struct {
-    x: Sign,
-    y: Sign,
-    z: Sign,
-};
-
 pub const CollisionPlane = struct {
     normal: [3]f32,
     signed_dist: f32,
     ty: PlaneAxial,
-    normal_sign: PlaneSign,
 };
 
 

@@ -21,7 +21,6 @@ const CollisionPlane = collision_data.CollisionPlane;
 const CollisionNode = collision_data.CollisionNode;
 const CollisionLeaf = collision_data.CollisionLeaf;
 const ContentsFlags = collision_data.ContentsFlags;
-const PlaneSign = collision_data.PlaneSign;
 const PlaneAxial = collision_data.PlaneAxial;
 
 const CollisionLeafBrushes = struct {
@@ -135,12 +134,6 @@ const CollisionPlanes = struct {
         const length = planes.len;
         const cplanes = try allocator.alloc(CollisionPlane, length);
         for (0..length) |i| {
-            const sign: PlaneSign = .{
-                .x = if (planes[i].normal[0] < 0) .negative else .positive,
-                .y = if (planes[i].normal[1] < 0) .negative else .positive,
-                .z = if (planes[i].normal[2] < 0) .negative else .positive,
-            };
-
             const ty: PlaneAxial = blk: {
                 if (planes[i].normal[0] == 1.0) break :blk .pos_x;
                 if (planes[i].normal[1] == 1.0) break :blk .pos_y;
@@ -154,7 +147,6 @@ const CollisionPlanes = struct {
             cplanes[i] = .{
                 .normal = planes[i].normal,
                 .signed_dist = planes[i].distance,
-                .normal_sign = sign,
                 .ty = ty,
             };
         }

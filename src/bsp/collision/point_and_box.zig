@@ -1,3 +1,6 @@
+/// Original Quake 3 collision code implements capsule collision, but never used in original Quake 3 game(as far as I know).
+/// So I won't include capsule collision code in this file for now.
+
 const std = @import("std");
 const data = @import("data.zig");
 const CollisionNode = data.CollisionNode;
@@ -10,6 +13,9 @@ const ContentsFlags = data.ContentsFlags;
 
 // TODO: Model Collision
 // TODO: Patch Collision
+
+
+// TEST (MUST MOVE OR REMOVE)
 
 const rl = @import("raylib");
 pub fn TEST_raylibDrawQueries(
@@ -29,6 +35,10 @@ pub fn TEST_raylibDrawQueries(
     }    
     
     const pos = position orelse camera.position;
+    const r = @as(f32, @floatFromInt(size)) / 2.0;
+    const mins = pos.subtractValue(r).toFloatV().v;
+    const maxs = pos.addValue(r).toFloatV().v;
+    const is_collided = try testBox(nodes, leaves, leafbrushes, brushes, mins, maxs);
     {
         rl.beginMode3D(camera);
         defer rl.endMode3D();
@@ -36,11 +46,8 @@ pub fn TEST_raylibDrawQueries(
         rl.gl.rlDisableDepthTest();
         defer rl.gl.rlEnableDepthTest();
         
-        const r = @as(f32, @floatFromInt(size)) / 2.0;
-        const mins = pos.subtractValue(r).toFloatV().v;
-        const maxs = pos.addValue(r).toFloatV().v;
 
-        rl.drawBoundingBox(.{.min = .init(mins[0], mins[1], mins[2]), .max = .init(maxs[0], maxs[1], maxs[2])}, .red);
+        rl.drawBoundingBox(.{.min = .init(mins[0], mins[1], mins[2]), .max = .init(maxs[0], maxs[1], maxs[2])}, if(is_collided) .red else .blue);
     
         var buffer: [4096]u8 = undefined;
         var fba = std.heap.FixedBufferAllocator.init(buffer[0..]);
@@ -90,10 +97,51 @@ pub fn TEST_raylibDrawQueries(
     if (contents_flags.teleporter) {
         rl.drawText("TELEPORTER", 0, fontsize * line, fontsize, .ray_white);
     }    
-}  
+}
 
-// BOX QUERY (Broad)
+// API
 
+// This function replaces `CM_PositionTest`.
+pub fn testBox(
+    //allocator: std.mem.Allocator,
+    nodes: []const CollisionNode,
+    leaves: []const CollisionLeaf,
+    leafbrushes: []const CollisionLeafBrush,
+    brushes: []const CollisionBrush,
+    mins: [3]f32,
+    maxs: [3]f32
+) !bool {
+    var buffer: [4096]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(buffer[0..]);
+    const allocator = fba.allocator();
+    const qbrushes = try boxBrushes(allocator, nodes, leaves, leafbrushes, brushes, mins, maxs);
+    // defer allocator.free(qbrushes);
+
+    for(qbrushes) |brushnum| {
+        if(testBoxInBrush(mins, maxs, &brushes[brushnum])) return true;
+    }
+    return false;
+}
+
+
+// BOX QUERY
+
+// Narrow
+fn testBoxInBrush(
+    mins: [3]f32,
+    maxs: [3]f32,
+    brush: *const CollisionBrush,
+) bool {
+    if(!aabbOverlaps(mins, maxs, brush.mins, brush.maxs)) return false;
+
+    for(brush.sides[6..]) |side| {
+        if(boxOnPlaneSide(mins, maxs, side.plane) == .front) return false;
+    }
+
+    return true;
+}
+
+// Broad
 fn boxBrushes(
     allocator: std.mem.Allocator,
     nodes: []const CollisionNode,
@@ -147,7 +195,7 @@ fn boxLeafNums(
         if (node_num >= 0){
             const node = nodes[@as(usize, @intCast(node_num))];
                 
-            switch(boxOnPlaneSide(mins, maxs, node.plane.*)) {
+            switch(boxOnPlaneSide(mins, maxs, node.plane)) {
                 .front => try search_queue.append(allocator, node.front),
                 .back => try search_queue.append(allocator, node.back),
                 .both => {
@@ -156,7 +204,7 @@ fn boxLeafNums(
                 },
             }
         } else {
-            const leaf_num = @as(usize, @intCast(-1 - node_num));
+            const leaf_num = @as(usize, decodeIndex(node_num));
             try list.append(allocator, leaf_num);
         }
     }
@@ -170,7 +218,7 @@ const PlaneSide = enum {
     back,
     both,
 };
-fn boxOnPlaneSide(mins: [3]f32, maxs: [3]f32, plane: CollisionPlane) PlaneSide {
+fn boxOnPlaneSide(mins: [3]f32, maxs: [3]f32, plane: *const CollisionPlane) PlaneSide {
     switch (plane.ty) {
         .pos_x => {
             if (plane.signed_dist <= mins[0]) return .front
@@ -206,7 +254,7 @@ fn boxOnPlaneSide(mins: [3]f32, maxs: [3]f32, plane: CollisionPlane) PlaneSide {
             var min_proj: f32 = 0.0; // nearest
             var max_proj: f32 = 0.0; // farthest
 
-            if (plane.normal_sign.x == .positive) {
+            if (plane.normal[0] >= 0) {
                 min_proj += plane.normal[0] * mins[0];
                 max_proj += plane.normal[0] * maxs[0];
             } else {
@@ -214,7 +262,7 @@ fn boxOnPlaneSide(mins: [3]f32, maxs: [3]f32, plane: CollisionPlane) PlaneSide {
                 max_proj += plane.normal[0] * mins[0];
             }
 
-            if (plane.normal_sign.y == .positive) {
+            if (plane.normal[1] >= 0) {
                 min_proj += plane.normal[1] * mins[1];
                 max_proj += plane.normal[1] * maxs[1];
             } else {
@@ -222,7 +270,7 @@ fn boxOnPlaneSide(mins: [3]f32, maxs: [3]f32, plane: CollisionPlane) PlaneSide {
                 max_proj += plane.normal[1] * mins[1];
             }
 
-            if (plane.normal_sign.z == .positive) {
+            if (plane.normal[2] >= 0) {
                 min_proj += plane.normal[2] * mins[2];
                 max_proj += plane.normal[2] * maxs[2];
             } else {

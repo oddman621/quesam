@@ -77,7 +77,7 @@ pub fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
             }
 
             
-            @import("bsp/collision/query.zig").TEST_raylibDrawQueries(
+            @import("bsp/collision/point_and_box.zig").TEST_raylibDrawQueries(
                 bsp_collision.nodes,
                 bsp_collision.leaves,
                 bsp_collision.leafbrushes,
