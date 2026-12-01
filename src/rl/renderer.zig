@@ -470,7 +470,7 @@ pub const DiffLightRenderer = struct {
             if (std.mem.eql(u8, bsp_shaders[i].path, "noshader")) {
                 diffuse_textures[i] = null;
             } else {
-                diffuse_textures[i] = try rl_texture.loadTextureFromBspShaderPath(io, bsp_shaders[i].path);
+                diffuse_textures[i] = rl_texture.loadTextureFromBspShaderPath(io, bsp_shaders[i].path) catch null;
             }
         }
         

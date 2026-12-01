@@ -63,7 +63,7 @@ const CollisionBrush = struct {
     contents: u32,
     mins: [3]f32,
     maxs: [3]f32,
-    num_sides: i32,
+    num_sides: i32, // no use
     sides: []const CollisionBrushSide,
 };
 
