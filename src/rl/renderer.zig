@@ -1,7 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 const bsp = @import("../bsp/raw.zig");
-const bsp_render = @import("../bsp/render.zig");
+const bsp_render = @import("../bsp/bezier.zig");
 
 const gl = rl.gl;
 const BspRaw = bsp.BspRaw;

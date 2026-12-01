@@ -1,0 +1,326 @@
+const std = @import("std");
+const data = @import("data.zig");
+const CollisionNode = data.CollisionNode;
+const CollisionLeaf = data.CollisionLeaf;
+const CollisionLeafBrush = data.CollisionLeafBrush;
+const CollisionBrush = data.CollisionBrush;
+const CollisionPlane = data.CollisionPlane;
+
+const ContentsFlags = data.ContentsFlags;
+
+// TODO: Model Collision
+// TODO: Patch Collision
+
+const rl = @import("raylib");
+pub fn TEST_raylibDrawQueries(
+    nodes: []const CollisionNode,
+    leaves: []const CollisionLeaf,
+    leafbrushes: []const CollisionLeafBrush,
+    brushes: []const CollisionBrush,
+    camera: rl.Camera,
+    position: ?rl.Vector3,
+    size: u32,
+    fontsize: i32,
+) !void {
+    comptime {
+        if (@import("builtin").optimize != .debug) {
+            @compileError("This function is only available in Debug builds");
+        }
+    }    
+    
+    const pos = position orelse camera.position;
+    {
+        rl.beginMode3D(camera);
+        defer rl.endMode3D();
+    
+        rl.gl.rlDisableDepthTest();
+        defer rl.gl.rlEnableDepthTest();
+        
+        const r = @as(f32, @floatFromInt(size)) / 2.0;
+        const mins = pos.subtractValue(r).toFloatV().v;
+        const maxs = pos.addValue(r).toFloatV().v;
+
+        rl.drawBoundingBox(.{.min = .init(mins[0], mins[1], mins[2]), .max = .init(maxs[0], maxs[1], maxs[2])}, .red);
+    
+        var buffer: [4096]u8 = undefined;
+        var fba = std.heap.FixedBufferAllocator.init(buffer[0..]);
+        const allocator = fba.allocator();
+        const brush_nums = try boxBrushes(allocator, nodes, leaves, leafbrushes, brushes, mins, maxs);
+        var aabbs = try allocator.alloc([2][3]f32, brush_nums.len);
+
+        for (0..brush_nums.len) |i| {
+            const brush = &brushes[brush_nums[i]];
+            aabbs[i] = .{ brush.mins, brush.maxs };
+        }
+
+        const aabb_string = try std.fmt.allocPrintSentinel(allocator, "aabb count: {d}", .{aabbs.len}, 0);
+        defer allocator.free(aabb_string);
+        rl.setWindowTitle(aabb_string);
+
+        for (aabbs) |aabb| {
+            const aabb_mins = rl.Vector3.init( aabb[0][0], aabb[0][1], aabb[0][2] );
+            const aabb_maxs = rl.Vector3.init( aabb[1][0], aabb[1][1], aabb[1][2] );
+            rl.drawBoundingBox(.{ .min = aabb_mins, .max = aabb_maxs }, .yellow);
+        }
+    }
+
+    
+    const contents_flags = pointContents(nodes, leaves, leafbrushes, brushes, pos.toFloatV().v, 0);
+    var line: i32 = 0;
+    if (contents_flags.solid) {
+        rl.drawText("SOLID", 0, fontsize * line, fontsize, .beige);
+        line += 1;
+    }
+    if (contents_flags.water) {
+        rl.drawText("WATER", 0, fontsize * line, fontsize, .blue);
+        line += 1;
+    }
+    if (contents_flags.fog) {
+        rl.drawText("FOG", 0, fontsize * line, fontsize, .light_gray);
+        line += 1;
+    }
+    if (contents_flags.slime) {
+        rl.drawText("SLIME", 0, fontsize * line, fontsize, .green);
+        line += 1;
+    }
+    if (contents_flags.lava) {
+        rl.drawText("LAVA", 0, fontsize * line, fontsize, .red);
+        line += 1;
+    }
+    if (contents_flags.teleporter) {
+        rl.drawText("TELEPORTER", 0, fontsize * line, fontsize, .ray_white);
+    }    
+}  
+
+// BOX QUERY (Broad)
+
+fn boxBrushes(
+    allocator: std.mem.Allocator,
+    nodes: []const CollisionNode,
+    leaves: []const CollisionLeaf,
+    leafbrushes: []const CollisionLeafBrush,
+    brushes: []const CollisionBrush,
+    mins: [3]f32,
+    maxs: [3]f32,
+) ![]usize {
+    var list = std.ArrayList(usize).empty;
+    defer list.deinit(allocator);
+        
+    const leafnums = try boxLeafNums(allocator, nodes, mins, maxs);
+    defer allocator.free(leafnums);
+
+    var visited = try std.bit_set.Dynamic.initEmpty(allocator, brushes.len);
+    defer visited.deinit(allocator);
+
+    for (leafnums) |leaf_num| {
+        const leaf = leaves[leaf_num];
+            
+        const first_leaf_brush = @as(usize, @intCast(leaf.first_leaf_brush));
+        const leaf_brush_count = @as(usize, @intCast(leaf.num_leaf_brushes));
+        for(first_leaf_brush .. first_leaf_brush + leaf_brush_count) |leaf_brush_num| {
+            const brushnum = @as(usize, @intCast(leafbrushes[leaf_brush_num]));
+            if (visited.isSet(brushnum)) continue;
+            visited.set(brushnum);
+
+            // Broad Phase Collision Test
+            const brush = &brushes[brushnum];
+            if (aabbOverlaps(brush.mins, brush.maxs, mins, maxs))
+                try list.append(allocator, brushnum);
+        }
+    }
+    return try list.toOwnedSlice(allocator);
+}
+
+fn boxLeafNums(
+    allocator: std.mem.Allocator,
+    nodes: []const CollisionNode,
+    mins: [3]f32,
+    maxs: [3]f32,
+) ![]usize {
+    var list = std.ArrayList(usize).empty;
+    defer list.deinit(allocator);
+    var search_queue = std.ArrayList(i32).empty;
+    defer search_queue.deinit(allocator);
+    try search_queue.append(allocator, 0);
+
+    while (search_queue.pop()) |node_num| {
+        if (node_num >= 0){
+            const node = nodes[@as(usize, @intCast(node_num))];
+                
+            switch(boxOnPlaneSide(mins, maxs, node.plane.*)) {
+                .front => try search_queue.append(allocator, node.front),
+                .back => try search_queue.append(allocator, node.back),
+                .both => {
+                    try search_queue.append(allocator, node.front);
+                    try search_queue.append(allocator, node.back);
+                },
+            }
+        } else {
+            const leaf_num = @as(usize, @intCast(-1 - node_num));
+            try list.append(allocator, leaf_num);
+        }
+    }
+
+    return try list.toOwnedSlice(allocator);
+}
+
+
+const PlaneSide = enum {
+    front,
+    back,
+    both,
+};
+fn boxOnPlaneSide(mins: [3]f32, maxs: [3]f32, plane: CollisionPlane) PlaneSide {
+    switch (plane.ty) {
+        .pos_x => {
+            if (plane.signed_dist <= mins[0]) return .front
+            else if (plane.signed_dist >= maxs[0]) return .back
+            else return .both;
+        },
+        .neg_x => {
+            if (-plane.signed_dist >= maxs[0]) return .front
+            else if (-plane.signed_dist <= mins[0]) return .back
+            else return .both;
+        },
+        .pos_y => {
+            if (plane.signed_dist <= mins[1]) return .front
+            else if (plane.signed_dist >= maxs[1]) return .back
+            else return .both;
+        },
+        .neg_y => {
+            if (-plane.signed_dist >= maxs[1]) return .front
+            else if (-plane.signed_dist <= mins[1]) return .back
+            else return .both;
+        },
+        .pos_z => {
+            if (plane.signed_dist <= mins[2]) return .front
+            else if (plane.signed_dist >= maxs[2]) return .back
+            else return .both;
+        },
+        .neg_z => {
+            if (-plane.signed_dist >= maxs[2]) return .front
+            else if (-plane.signed_dist <= mins[2]) return .back
+            else return .both;
+        },
+        .non_axial => {
+            var min_proj: f32 = 0.0; // nearest
+            var max_proj: f32 = 0.0; // farthest
+
+            if (plane.normal_sign.x == .positive) {
+                min_proj += plane.normal[0] * mins[0];
+                max_proj += plane.normal[0] * maxs[0];
+            } else {
+                min_proj += plane.normal[0] * maxs[0];
+                max_proj += plane.normal[0] * mins[0];
+            }
+
+            if (plane.normal_sign.y == .positive) {
+                min_proj += plane.normal[1] * mins[1];
+                max_proj += plane.normal[1] * maxs[1];
+            } else {
+                min_proj += plane.normal[1] * maxs[1];
+                max_proj += plane.normal[1] * mins[1];
+            }
+
+            if (plane.normal_sign.z == .positive) {
+                min_proj += plane.normal[2] * mins[2];
+                max_proj += plane.normal[2] * maxs[2];
+            } else {
+                min_proj += plane.normal[2] * maxs[2];
+                max_proj += plane.normal[2] * mins[2];
+            }
+
+            if (min_proj >= plane.signed_dist) return .front
+            else if (max_proj < plane.signed_dist) return .back
+            else return .both;
+        },
+    }
+}
+
+
+// POINT QUERY
+
+fn pointContents(
+    nodes: []const CollisionNode,
+    leaves: []const CollisionLeaf,
+    leafbrushes: []const CollisionLeafBrush,
+    brushes: []const CollisionBrush,
+    p: [3]f32,
+    model_num: u32,
+) ContentsFlags {
+    var leaf: CollisionLeaf = undefined;
+    if (model_num == 0) { // worldspawn 
+        const leaf_num = pointLeafNum(nodes, p);
+        leaf = leaves[leaf_num];
+    } else {
+        // TODO: model case not implemented
+        return .{};
+    }
+            
+    const first: usize = @intCast(leaf.first_leaf_brush);
+    const count: usize = @intCast(leaf.num_leaf_brushes);
+
+    const brush_indices = leafbrushes[first .. first + count];
+    var contents: u32 = 0;
+    for (brush_indices) |brush_index| {
+        const brush = brushes[@as(usize, @intCast(brush_index))];
+
+        var inside = true;
+        for (brush.sides) |side| {
+            const d = dotProduct(side.plane.normal, p) - side.plane.signed_dist;
+            if (d > 0) {
+                inside = false;
+                break;
+            }
+        }
+        if (inside) {
+            contents |= brush.contents;
+        }
+    }
+    return @bitCast(contents);    
+}
+
+fn pointLeafNum(nodes: []const CollisionNode, p: [3]f32) usize {
+    var num: i32 = 0;
+    while (num >= 0) {
+        const node = nodes[@intCast(num)];
+        const plane = node.plane;
+
+        const d = switch (plane.ty) {
+            .non_axial => dotProduct(plane.normal, p) - plane.signed_dist,
+            .pos_x => p[0] - plane.signed_dist,
+            .pos_y => p[1] - plane.signed_dist,
+            .pos_z => p[2] - plane.signed_dist,
+            .neg_x => -p[0] - plane.signed_dist,
+            .neg_y => -p[1] - plane.signed_dist,
+            .neg_z => -p[2] - plane.signed_dist,
+        };
+
+        if (d < 0) { 
+            num = node.back;
+        } else {
+            num = node.front;
+        }
+    }
+    return decodeIndex(num);
+}
+
+
+// HELPERS
+
+inline fn decodeIndex(num: i32) usize { return @intCast(-1 - num); }
+
+inline fn aabbOverlaps(min0: [3]f32, max0: [3]f32, min1: [3]f32, max1: [3]f32) bool {
+
+    // If you want to make `aabbTouches`, the sign will be `>` and `<`.
+    for(0..3) |i| {
+        if(min0[i] >= max1[i]) return false;
+        if(max0[i] <= min1[i]) return false;
+    }
+    return true;
+}
+        
+inline fn dotProduct(p0: [3]f32, p1: [3]f32) f32 {
+    return  (p0[0] * p1[0]) + (p0[1] * p1[1]) + (p0[2] * p1[2]);
+}
+

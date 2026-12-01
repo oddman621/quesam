@@ -2,6 +2,13 @@ const std = @import("std");
 const j = @import("raw.zig");
 const janet = @import("janet.zig");
 
+
+comptime {
+    if (@import("builtin").optimize != .debug) {
+        @compileError("This function is only available in Debug builds");
+    }
+}    
+
 pub fn parseAndPrintEntities(allocator: std.mem.Allocator, entities_text: []const u8) !void {
     const entities = try janet.parseEntitiesAlloc(
         allocator,
