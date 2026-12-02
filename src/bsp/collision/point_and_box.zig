@@ -38,7 +38,7 @@ pub fn TEST_raylibDrawQueries(
     const r = @as(f32, @floatFromInt(size)) / 2.0;
     const mins = pos.subtractValue(r).toFloatV().v;
     const maxs = pos.addValue(r).toFloatV().v;
-    const is_collided = try testBox(nodes, leaves, leafbrushes, brushes, mins, maxs);
+    const is_collided = try testBox(nodes, leaves, leafbrushes, brushes, mins, maxs, .none);
     {
         rl.beginMode3D(camera);
         defer rl.endMode3D();
@@ -99,32 +99,33 @@ pub fn TEST_raylibDrawQueries(
     }    
 }
 
-// API
 
-// This function replaces `CM_PositionTest`.
+// BOX QUERY
+
 pub fn testBox(
-    //allocator: std.mem.Allocator,
     nodes: []const CollisionNode,
     leaves: []const CollisionLeaf,
     leafbrushes: []const CollisionLeafBrush,
     brushes: []const CollisionBrush,
-    mins: [3]f32,
-    maxs: [3]f32
+    gmins: [3]f32,
+    gmaxs: [3]f32,
+    contents_mask: ContentsFlags.Mask,
 ) !bool {
     var buffer: [4096]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(buffer[0..]);
     const allocator = fba.allocator();
-    const qbrushes = try boxBrushes(allocator, nodes, leaves, leafbrushes, brushes, mins, maxs);
+    const qbrushes = try boxBrushes(allocator, nodes, leaves, leafbrushes, brushes, gmins, gmaxs);
     // defer allocator.free(qbrushes);
 
     for(qbrushes) |brushnum| {
-        if(testBoxInBrush(mins, maxs, &brushes[brushnum])) return true;
+        const brush = brushes[brushnum];
+        const contents_flags: ContentsFlags = @fromBackingInt(brush.contents);
+        if(!contents_flags.andMask(contents_mask).hasAny()) continue;
+        if(testBoxInBrush(gmins, gmaxs, &brushes[brushnum])) return true;
     }
     return false;
 }
 
-
-// BOX QUERY
 
 // Narrow
 fn testBoxInBrush(
@@ -288,7 +289,7 @@ fn boxOnPlaneSide(mins: [3]f32, maxs: [3]f32, plane: *const CollisionPlane) Plan
 
 // POINT QUERY
 
-fn pointContents(
+pub fn pointContents(
     nodes: []const CollisionNode,
     leaves: []const CollisionLeaf,
     leafbrushes: []const CollisionLeafBrush,

@@ -53,6 +53,56 @@ pub const ContentsFlags = packed struct(u32) {
     translucent: bool = false,
     trigger: bool = false,
     nodrop: bool = false,
+
+    pub const Mask = enum(u32) {
+        none = 0,
+        all = 0xFFFF_FFFF,
+
+        solid = @backingInt(ContentsFlags{ .solid = true }),
+        player_clip = @backingInt(ContentsFlags{ .player_clip = true }),
+        body = @backingInt(ContentsFlags{ .body = true }),
+        corpse = @backingInt(ContentsFlags{ .corpse = true }),
+
+        water = @backingInt(ContentsFlags{ .water = true }),
+        lava = @backingInt(ContentsFlags{ .lava = true }),
+        slime = @backingInt(ContentsFlags{ .slime = true }),
+
+        player_solid = @backingInt(ContentsFlags{
+            .solid = true,
+            .player_clip = true,
+            .body = true,
+        }),
+
+        dead_solid = @backingInt(ContentsFlags{
+            .solid = true,
+            .player_clip = true,
+        }),
+
+        fluid = @backingInt(ContentsFlags{
+            .water = true,
+            .lava = true,
+            .slime = true,
+        }),
+
+        opaq = @backingInt(ContentsFlags{
+            .solid = true,
+            .slime = true,
+            .lava = true,
+        }),
+
+        shot = @backingInt(ContentsFlags{
+            .solid = true,
+            .body = true,
+            .corpse = true,
+        }),
+        _,
+    };
+
+    pub inline fn andMask(self: ContentsFlags, mask: Mask) ContentsFlags {
+        const masked = @backingInt(self) & @backingInt(mask);
+        return @fromBackingInt(masked);
+    }
+    pub inline fn hasAny(self: ContentsFlags) bool { return @backingInt(self) != 0; }
 };
 
 pub const SurfaceFlags = packed struct(u32) {
