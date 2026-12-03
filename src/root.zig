@@ -7,6 +7,7 @@ const BspRenderer = @import("rl/renderer.zig").DiffLightRenderer;
 const collision = @import("bsp/collision.zig");
 const BspRawCollision = collision.BspRawCollision;
 
+
 const camera = @import("rl/camera.zig");
 
 pub fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
@@ -40,7 +41,8 @@ pub fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
     // TODO: Create raylib-dependent Camera object?
     var cam = rl.Camera{
         .fovy = 45,
-        .position = .init(10, 10, 10),
+        //.position = .init(10, 10, 10),
+        .position = .init(654, 2053, 81),
         .projection = .perspective,
         .up = .init(0, 0, 1), // TODO: Inconsistency up vector between raylib and bsp.
         .target = .zero(),
@@ -55,12 +57,37 @@ pub fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
         // Update
         const delta = rl.getFrameTime();
         rl.updateCamera(&cam, .custom);
-        cam = camera.cameraFreeMove(cam, delta, 8 * 32, .{}); // TODO: BSP scale is too big.
+
+        var cam_next = camera.cameraFreeMove(cam, delta, 8 * 32, .{}); // TODO: BSP scale is too big.
+        const cam_forward = cam.target.subtract(cam.position);
+        const start = cam.position;
+        const end = cam_next.position;
+        const cam_bb = rl.BoundingBox { .min = .init(-1, -1, -1), .max = .init(1, 1, 1) };
+        const trace_result = try bsp_collision.aabbTrace(
+            1024 * 64,
+            0.125,
+            1.0,
+            .player_solid,
+            start.toFloatV().v,
+            end.toFloatV().v,
+            cam_bb.min.toFloatV().v,
+            cam_bb.max.toFloatV().v,
+        );
+        const final_pos = trace_result.end_position;
+        const collided = trace_result.collided;
+        cam_next.position = .init(final_pos[0], final_pos[1], final_pos[2]);
+        cam_next.target = cam_next.position.add(cam_forward);
+
+        cam = cam_next;
         cam = camera.cameraFreeLook(cam, .{ .sensitivity = 10 });
         if (rl.isKeyPressed(.z)) {
             cam.position = .zero();
             //cam.target = .init(0, 0, -1);
             cam.target = .init(1, 0, 0);
+        }
+
+        if (rl.isKeyPressed(.x)) {
+            cam.position = cam.position.add(.init(32, 0, 0));
         }
 
         // Draw Render Target
@@ -74,19 +101,41 @@ pub fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
 
                 rl.clearBackground(.dark_green);
                 renderer.render(null, null);
-            }
 
+                
+                //rl.gl.rlDisableDepthTest();
+                //defer rl.gl.rlEnableDepthTest();
+                const cam_gmin = cam_bb.min.add(cam.position);
+                const cam_gmax = cam_bb.max.add(cam.position);
+                const cam_gbb = rl.BoundingBox { .min = cam_gmin, .max = cam_gmax };
+                if (collided) rl.drawBoundingBox(cam_gbb, .red)
+                else rl.drawBoundingBox(cam_gbb, .blue);
+            }
             
-            @import("bsp/collision/point_and_box.zig").TEST_raylibDrawQueries(
-                bsp_collision.nodes,
-                bsp_collision.leaves,
-                bsp_collision.leafbrushes,
-                bsp_collision.brushes,
-                cam,
-                null,
-                32,
-                32,
-            ) catch {};
+            const pos_print = try std.fmt.allocPrintSentinel(
+                allocator,
+                "X={d:.0}\tY={d:.0}\tZ={d:.0}",
+                .{cam.position.x, cam.position.y, cam.position.z},
+                0
+            );
+            defer allocator.free(pos_print);
+            rl.drawText(pos_print, 0, 0, 16, .ray_white);
+
+
+            if (collided) {
+                rl.drawText("COLLIDED", 0, 16, 48, .pink);
+            }
+            
+            // @import("bsp/collision/point_and_box.zig").TEST_raylibDrawQueries(
+            //     bsp_collision.nodes,
+            //     bsp_collision.leaves,
+            //     bsp_collision.leafbrushes,
+            //     bsp_collision.brushes,
+            //     cam,
+            //     null,
+            //     32,
+            //     32,
+            // ) catch {};
         }
 
         // Draw Screen

@@ -23,6 +23,10 @@ const CollisionLeaf = collision_data.CollisionLeaf;
 const ContentsFlags = collision_data.ContentsFlags;
 const PlaneAxial = collision_data.PlaneAxial;
 
+const collision_trace = @import("collision/trace.zig");
+const traceBox = collision_trace.traceBox;
+const TraceResult = collision_trace.TraceResult;
+
 const CollisionLeafBrushes = struct {
     fn create(allocator: std.mem.Allocator, leafbrushes: []const BspLeafBrush) ![]CollisionLeafBrush {
         const length = leafbrushes.len;
@@ -208,6 +212,62 @@ pub const BspRawCollision = struct {
     leafbrushes: []const CollisionLeafBrush,
     brushsides: []const CollisionBrushSide,
     brushes: []const CollisionBrush,
+
+    pub fn aabbMove(
+        self: *const BspRawCollision,
+        start: [3]f32,
+        end: [3]f32,
+        local_mins: [3]f32,
+        local_maxs: [3]f32
+    ) ![3]f32 {
+        const epsilon = 0.125;
+        const side_margin = 1.0;
+        const mask: ContentsFlags.Mask = .player_solid;
+        const bufsize = 1024 * 64; // 64 KiB
+
+        const result = try self.aabbTrace(
+            bufsize,
+            epsilon,
+            side_margin,
+            mask,
+            start,
+            end,
+            local_mins,
+            local_maxs,
+        );
+
+        return result.end_position;
+    }
+
+    pub fn aabbTrace(
+        self: *const BspRawCollision,
+        comptime bufsize: usize,
+        epsilon: f32,
+        side_margin: f32,
+        mask: ContentsFlags.Mask,
+        start: [3]f32,
+        end: [3]f32,
+        local_mins: [3]f32,
+        local_maxs: [3]f32
+    ) !TraceResult {
+        var buffer: [bufsize]u8 = undefined;
+        var fba = std.heap.FixedBufferAllocator.init(buffer[0..]);
+        const allocator = fba.allocator();
+        return traceBox(
+            allocator,
+            self.nodes,
+            self.leaves,
+            self.leafbrushes,
+            self.brushes,
+            mask,
+            start,
+            end,
+            local_mins,
+            local_maxs,
+            epsilon,
+            side_margin
+        );
+    }
 
     pub fn init(
         allocator: std.mem.Allocator,

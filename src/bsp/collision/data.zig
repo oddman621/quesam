@@ -128,6 +128,11 @@ pub const SurfaceFlags = packed struct(u32) {
 
     alpha_shadow: bool = false,
     nodlight: bool = false,
+    _pad0: u2 = 0,
+
+    _pad1: u4 = 0,
+
+    _pad2: u8 = 0,
 };
 
 

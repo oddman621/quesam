@@ -129,14 +129,14 @@ pub fn testBox(
 
 // Narrow
 fn testBoxInBrush(
-    mins: [3]f32,
-    maxs: [3]f32,
+    gmins: [3]f32,
+    gmaxs: [3]f32,
     brush: *const CollisionBrush,
 ) bool {
-    if(!aabbOverlaps(mins, maxs, brush.mins, brush.maxs)) return false;
+    if(!aabbOverlaps(gmins, gmaxs, brush.mins, brush.maxs)) return false;
 
     for(brush.sides[6..]) |side| {
-        if(boxOnPlaneSide(mins, maxs, side.plane) == .front) return false;
+        if(boxOnPlaneSide(gmins, gmaxs, side.plane) == .front) return false;
     }
 
     return true;
@@ -149,13 +149,13 @@ fn boxBrushes(
     leaves: []const CollisionLeaf,
     leafbrushes: []const CollisionLeafBrush,
     brushes: []const CollisionBrush,
-    mins: [3]f32,
-    maxs: [3]f32,
+    gmins: [3]f32,
+    gmaxs: [3]f32,
 ) ![]usize {
     var list = std.ArrayList(usize).empty;
     defer list.deinit(allocator);
         
-    const leafnums = try boxLeafNums(allocator, nodes, mins, maxs);
+    const leafnums = try boxLeafNums(allocator, nodes, gmins, gmaxs);
     defer allocator.free(leafnums);
 
     var visited = try std.bit_set.Dynamic.initEmpty(allocator, brushes.len);
@@ -173,7 +173,7 @@ fn boxBrushes(
 
             // Broad Phase Collision Test
             const brush = &brushes[brushnum];
-            if (aabbOverlaps(brush.mins, brush.maxs, mins, maxs))
+            if (aabbOverlaps(brush.mins, brush.maxs, gmins, gmaxs))
                 try list.append(allocator, brushnum);
         }
     }
@@ -183,25 +183,25 @@ fn boxBrushes(
 fn boxLeafNums(
     allocator: std.mem.Allocator,
     nodes: []const CollisionNode,
-    mins: [3]f32,
-    maxs: [3]f32,
+    gmins: [3]f32,
+    gmaxs: [3]f32,
 ) ![]usize {
     var list = std.ArrayList(usize).empty;
     defer list.deinit(allocator);
-    var search_queue = std.ArrayList(i32).empty;
-    defer search_queue.deinit(allocator);
-    try search_queue.append(allocator, 0);
+    var search_stack = std.ArrayList(i32).empty;
+    defer search_stack.deinit(allocator);
+    try search_stack.append(allocator, 0);
 
-    while (search_queue.pop()) |node_num| {
+    while (search_stack.pop()) |node_num| {
         if (node_num >= 0){
             const node = nodes[@as(usize, @intCast(node_num))];
                 
-            switch(boxOnPlaneSide(mins, maxs, node.plane)) {
-                .front => try search_queue.append(allocator, node.front),
-                .back => try search_queue.append(allocator, node.back),
+            switch(boxOnPlaneSide(gmins, gmaxs, node.plane)) {
+                .front => try search_stack.append(allocator, node.front),
+                .back => try search_stack.append(allocator, node.back),
                 .both => {
-                    try search_queue.append(allocator, node.front);
-                    try search_queue.append(allocator, node.back);
+                    try search_stack.append(allocator, node.front);
+                    try search_stack.append(allocator, node.back);
                 },
             }
         } else {
@@ -219,36 +219,36 @@ const PlaneSide = enum {
     back,
     both,
 };
-fn boxOnPlaneSide(mins: [3]f32, maxs: [3]f32, plane: *const CollisionPlane) PlaneSide {
+fn boxOnPlaneSide(gmins: [3]f32, gmaxs: [3]f32, plane: *const CollisionPlane) PlaneSide {
     switch (plane.ty) {
         .pos_x => {
-            if (plane.signed_dist <= mins[0]) return .front
-            else if (plane.signed_dist >= maxs[0]) return .back
+            if (plane.signed_dist <= gmins[0]) return .front
+            else if (plane.signed_dist >= gmaxs[0]) return .back
             else return .both;
         },
         .neg_x => {
-            if (-plane.signed_dist >= maxs[0]) return .front
-            else if (-plane.signed_dist <= mins[0]) return .back
+            if (-plane.signed_dist >= gmaxs[0]) return .front
+            else if (-plane.signed_dist <= gmins[0]) return .back
             else return .both;
         },
         .pos_y => {
-            if (plane.signed_dist <= mins[1]) return .front
-            else if (plane.signed_dist >= maxs[1]) return .back
+            if (plane.signed_dist <= gmins[1]) return .front
+            else if (plane.signed_dist >= gmaxs[1]) return .back
             else return .both;
         },
         .neg_y => {
-            if (-plane.signed_dist >= maxs[1]) return .front
-            else if (-plane.signed_dist <= mins[1]) return .back
+            if (-plane.signed_dist >= gmaxs[1]) return .front
+            else if (-plane.signed_dist <= gmins[1]) return .back
             else return .both;
         },
         .pos_z => {
-            if (plane.signed_dist <= mins[2]) return .front
-            else if (plane.signed_dist >= maxs[2]) return .back
+            if (plane.signed_dist <= gmins[2]) return .front
+            else if (plane.signed_dist >= gmaxs[2]) return .back
             else return .both;
         },
         .neg_z => {
-            if (-plane.signed_dist >= maxs[2]) return .front
-            else if (-plane.signed_dist <= mins[2]) return .back
+            if (-plane.signed_dist >= gmaxs[2]) return .front
+            else if (-plane.signed_dist <= gmins[2]) return .back
             else return .both;
         },
         .non_axial => {
@@ -256,27 +256,27 @@ fn boxOnPlaneSide(mins: [3]f32, maxs: [3]f32, plane: *const CollisionPlane) Plan
             var max_proj: f32 = 0.0; // farthest
 
             if (plane.normal[0] >= 0) {
-                min_proj += plane.normal[0] * mins[0];
-                max_proj += plane.normal[0] * maxs[0];
+                min_proj += plane.normal[0] * gmins[0];
+                max_proj += plane.normal[0] * gmaxs[0];
             } else {
-                min_proj += plane.normal[0] * maxs[0];
-                max_proj += plane.normal[0] * mins[0];
+                min_proj += plane.normal[0] * gmaxs[0];
+                max_proj += plane.normal[0] * gmins[0];
             }
 
             if (plane.normal[1] >= 0) {
-                min_proj += plane.normal[1] * mins[1];
-                max_proj += plane.normal[1] * maxs[1];
+                min_proj += plane.normal[1] * gmins[1];
+                max_proj += plane.normal[1] * gmaxs[1];
             } else {
-                min_proj += plane.normal[1] * maxs[1];
-                max_proj += plane.normal[1] * mins[1];
+                min_proj += plane.normal[1] * gmaxs[1];
+                max_proj += plane.normal[1] * gmins[1];
             }
 
             if (plane.normal[2] >= 0) {
-                min_proj += plane.normal[2] * mins[2];
-                max_proj += plane.normal[2] * maxs[2];
+                min_proj += plane.normal[2] * gmins[2];
+                max_proj += plane.normal[2] * gmaxs[2];
             } else {
-                min_proj += plane.normal[2] * maxs[2];
-                max_proj += plane.normal[2] * mins[2];
+                min_proj += plane.normal[2] * gmaxs[2];
+                max_proj += plane.normal[2] * gmins[2];
             }
 
             if (min_proj >= plane.signed_dist) return .front
