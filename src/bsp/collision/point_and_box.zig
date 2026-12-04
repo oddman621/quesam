@@ -1,6 +1,3 @@
-/// Original Quake 3 collision code implements capsule collision, but never used in original Quake 3 game(as far as I know).
-/// So I won't include capsule collision code in this file for now.
-
 const std = @import("std");
 const data = @import("data.zig");
 const CollisionNode = data.CollisionNode;
@@ -8,97 +5,10 @@ const CollisionLeaf = data.CollisionLeaf;
 const CollisionLeafBrush = data.CollisionLeafBrush;
 const CollisionBrush = data.CollisionBrush;
 const CollisionPlane = data.CollisionPlane;
-
 const ContentsFlags = data.ContentsFlags;
 
 // TODO: Model Collision
 // TODO: Patch Collision
-
-
-// TEST (MUST MOVE OR REMOVE)
-
-const rl = @import("raylib");
-pub fn TEST_raylibDrawQueries(
-    nodes: []const CollisionNode,
-    leaves: []const CollisionLeaf,
-    leafbrushes: []const CollisionLeafBrush,
-    brushes: []const CollisionBrush,
-    camera: rl.Camera,
-    position: ?rl.Vector3,
-    size: u32,
-    fontsize: i32,
-) !void {
-    comptime {
-        if (@import("builtin").optimize != .debug) {
-            @compileError("This function is only available in Debug builds");
-        }
-    }    
-    
-    const pos = position orelse camera.position;
-    const r = @as(f32, @floatFromInt(size)) / 2.0;
-    const mins = pos.subtractValue(r).toFloatV().v;
-    const maxs = pos.addValue(r).toFloatV().v;
-    const is_collided = try testBox(nodes, leaves, leafbrushes, brushes, mins, maxs, .none);
-    {
-        rl.beginMode3D(camera);
-        defer rl.endMode3D();
-    
-        rl.gl.rlDisableDepthTest();
-        defer rl.gl.rlEnableDepthTest();
-        
-
-        rl.drawBoundingBox(.{.min = .init(mins[0], mins[1], mins[2]), .max = .init(maxs[0], maxs[1], maxs[2])}, if(is_collided) .red else .blue);
-    
-        var buffer: [4096]u8 = undefined;
-        var fba = std.heap.FixedBufferAllocator.init(buffer[0..]);
-        const allocator = fba.allocator();
-        const brush_nums = try boxBrushes(allocator, nodes, leaves, leafbrushes, brushes, mins, maxs);
-        var aabbs = try allocator.alloc([2][3]f32, brush_nums.len);
-
-        for (0..brush_nums.len) |i| {
-            const brush = &brushes[brush_nums[i]];
-            aabbs[i] = .{ brush.mins, brush.maxs };
-        }
-
-        const aabb_string = try std.fmt.allocPrintSentinel(allocator, "aabb count: {d}", .{aabbs.len}, 0);
-        defer allocator.free(aabb_string);
-        rl.setWindowTitle(aabb_string);
-
-        for (aabbs) |aabb| {
-            const aabb_mins = rl.Vector3.init( aabb[0][0], aabb[0][1], aabb[0][2] );
-            const aabb_maxs = rl.Vector3.init( aabb[1][0], aabb[1][1], aabb[1][2] );
-            rl.drawBoundingBox(.{ .min = aabb_mins, .max = aabb_maxs }, .yellow);
-        }
-    }
-
-    
-    const contents_flags = pointContents(nodes, leaves, leafbrushes, brushes, pos.toFloatV().v, 0);
-    var line: i32 = 0;
-    if (contents_flags.solid) {
-        rl.drawText("SOLID", 0, fontsize * line, fontsize, .beige);
-        line += 1;
-    }
-    if (contents_flags.water) {
-        rl.drawText("WATER", 0, fontsize * line, fontsize, .blue);
-        line += 1;
-    }
-    if (contents_flags.fog) {
-        rl.drawText("FOG", 0, fontsize * line, fontsize, .light_gray);
-        line += 1;
-    }
-    if (contents_flags.slime) {
-        rl.drawText("SLIME", 0, fontsize * line, fontsize, .green);
-        line += 1;
-    }
-    if (contents_flags.lava) {
-        rl.drawText("LAVA", 0, fontsize * line, fontsize, .red);
-        line += 1;
-    }
-    if (contents_flags.teleporter) {
-        rl.drawText("TELEPORTER", 0, fontsize * line, fontsize, .ray_white);
-    }    
-}
-
 
 // BOX QUERY
 
