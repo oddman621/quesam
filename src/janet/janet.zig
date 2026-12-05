@@ -110,7 +110,7 @@ fn callParseQuakeShaders(shaders_text: []const u8) !c.Janet {
 
 pub const DirectiveUnparsed = [2][]const u8;
 pub const StageUnparsed = []DirectiveUnparsed;
-pub const EntityUnparsed = []DirectiveUnparsed;
+pub const EntitiesUnparsed = []DirectiveUnparsed;
 pub const ShaderUnparsed = struct {
     name: [:0]const u8,
     directives: []DirectiveUnparsed,
@@ -118,6 +118,9 @@ pub const ShaderUnparsed = struct {
 };
 
 pub fn parseQuakeShadersAlloc(allocator: std.mem.Allocator, shaders_text: []const u8) ![]ShaderUnparsed {
+    if (!isInit()) init();
+    defer deinit();
+    
     const parsed = try callParseQuakeShaders(shaders_text);
     c.janet_gcroot(parsed);
     defer _ = c.janet_gcunroot(parsed);
@@ -232,7 +235,10 @@ pub fn parseQuakeShadersAlloc(allocator: std.mem.Allocator, shaders_text: []cons
     return shaders;
 }
 
-pub fn parseEntitiesAlloc(allocator: std.mem.Allocator, entities_text: []const u8) ![]EntityUnparsed {
+pub fn parseEntitiesAlloc(allocator: std.mem.Allocator, entities_text: []const u8) ![]EntitiesUnparsed {
+    if (!isInit()) init();
+    defer deinit();
+    
     const parsed = try callParseEntities(entities_text);
     c.janet_gcroot(parsed);
     defer _ = c.janet_gcunroot(parsed);
@@ -249,7 +255,7 @@ pub fn parseEntitiesAlloc(allocator: std.mem.Allocator, entities_text: []const u
 
 
     var entities = try allocator.alloc(
-        EntityUnparsed,
+        EntitiesUnparsed,
         @intCast(item_count)
     );
     errdefer allocator.free(entities);
