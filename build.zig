@@ -26,37 +26,32 @@ pub fn build(b: *std.Build) void {
     quesam.addImport("raylib", raylib);
     quesam.addImport("raygui", raygui);
 
-    
     // Janet
-    quesam.addIncludePath(b.path("vendor/janet"));
-    quesam.addCSourceFile(.{
+    const janet = b.createModule(.{
+        .root_source_file = b.path("mod/janet/root.zig"),
+        .link_libc = true,
+    });
+    janet.addIncludePath(b.path("vendor/janet"));
+    janet.addCSourceFile(.{
         .file = b.path("vendor/janet/janet.c"),
         .flags = &.{"-std=c99"},
     });
-    // Windows System Libraries for Janet
     if (target.result.os.tag == .windows) {
-        quesam.linkSystemLibrary("psapi", .{
-            .use_pkg_config = .no,
-        });
-
-        quesam.linkSystemLibrary("ws2_32", .{
-            .use_pkg_config = .no,
-        });
-
-        quesam.linkSystemLibrary("mswsock", .{
-            .use_pkg_config = .no,
-        });
+        janet.linkSystemLibrary("psapi", .{ .use_pkg_config = .no });
+        janet.linkSystemLibrary("ws2_32", .{ .use_pkg_config = .no });
+        janet.linkSystemLibrary("mswsock", .{ .use_pkg_config = .no });
     }
-    quesam.link_libc = true; // for janet requirement
+
+    quesam.addImport("janet", janet);
 
     protoApp(b, quesam, target, optimize);
-    
+
     const quesam_test = b.createModule(.{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
     });
-    
+
     const mod_tests = b.addTest(.{
         .root_module = quesam_test,
     });

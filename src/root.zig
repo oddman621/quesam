@@ -7,14 +7,11 @@ pub const BspRaw = bsp.BspRaw;
 const collision = @import("bsp/collision.zig");
 pub const BspRawCollision = collision.BspRawCollision;
 
-
 pub const BspTestRenderer = @import("rl/renderer.zig").DiffLightRenderer;
 
 pub const camera = @import("rl/camera.zig");
 
-
-
-const janet = @import("janet/janet.zig");
+pub const janet = @import("janet");
 
 pub const EntitiesUnparsed = janet.EntitiesUnparsed;
 // pub const QuakeShadersUnparsed = janet.ShaderUnparsed;

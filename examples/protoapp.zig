@@ -6,6 +6,7 @@ const BspRaw = quesam.BspRaw;
 const BspRenderer = quesam.BspTestRenderer;
 const BspRawCollision = quesam.BspRawCollision;
 const camera = quesam.camera;
+const janet = quesam.janet;
 const EntitiesUnparsed = quesam.EntitiesUnparsed;
 const jParseEntitiesAlloc = quesam.jParseEntitiesAlloc;
 
@@ -44,6 +45,9 @@ fn debugDrawTrace(
 }
 
 fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
+    janet.init();
+    defer janet.deinit();
+
     const window_width = 1920;
     const window_height = 1080;
     const game_width = 640;
