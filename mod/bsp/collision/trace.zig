@@ -8,6 +8,7 @@ const CollisionLeafBrush = data.CollisionLeafBrush;
 const CollisionPlane = data.CollisionPlane;
 const SurfaceFlags = data.SurfaceFlags;
 const ContentsFlags = data.ContentsFlags;
+const CollisionModel = data.CollisionModel;
 
 pub const TraceResult = struct {
     collided: bool,
@@ -48,45 +49,36 @@ pub fn traceBox(
     lmaxs: [3]f32,
     epsilon: f32, // default is 0.125
     side_margin: f32, // default is 1.0
+    model: CollisionModel,
 ) !TraceResult {
-    const offsets = [3]f32 {
+    if (model != .world) return error.WorldCollisionOnly; // TODO
+    const offsets = [3]f32{
         (lmins[0] + lmaxs[0]) / 2,
         (lmins[1] + lmaxs[1]) / 2,
         (lmins[2] + lmaxs[2]) / 2,
     };
-    const clmins = [3]f32 {
+    const clmins = [3]f32{
         lmins[0] - offsets[0],
         lmins[1] - offsets[1],
         lmins[2] - offsets[2],
     };
-    const clmaxs = [3]f32 {
+    const clmaxs = [3]f32{
         lmaxs[0] - offsets[0],
         lmaxs[1] - offsets[1],
         lmaxs[2] - offsets[2],
     };
-    const cstart = [3]f32 {
+    const cstart = [3]f32{
         start[0] + offsets[0],
         start[1] + offsets[1],
         start[2] + offsets[2],
     };
-    const cend = [3]f32 {
+    const cend = [3]f32{
         end[0] + offsets[0],
         end[1] + offsets[1],
         end[2] + offsets[2],
     };
 
-    var result = try traceBoxThroughTree(
-        allocator,
-        nodes,
-        leaves,
-        leafbrushes,
-        brushes,
-        mask,
-        cstart,
-        cend,
-        clmins,
-        clmaxs,
-        epsilon, // default: 0.125
+    var result = try traceBoxThroughTree(allocator, nodes, leaves, leafbrushes, brushes, mask, cstart, cend, clmins, clmaxs, epsilon, // default: 0.125
         side_margin // default: 1.0
     );
 
@@ -115,7 +107,7 @@ fn traceBoxThroughTree( // `CM_TraceThroughTree` + `CM_TraceThroughLeaf`
     epsilon: f32, // default is 0.125
     side_margin: f32, // default is 1.0
 ) !TraceResult {
-    if(nodes.len == 0) return .noCollision(end); // This actually means that the collision data is not valid, so maybe this should be an error?
+    if (nodes.len == 0) return .noCollision(end); // This actually means that the collision data is not valid, so maybe this should be an error?
     const extent_x, const extent_y, const extent_z = .{ (lmaxs[0] - lmins[0]) / 2, (lmaxs[1] - lmins[1]) / 2, (lmaxs[2] - lmins[2]) / 2 };
     var visited = try std.bit_set.Dynamic.initEmpty(allocator, brushes.len);
     defer visited.deinit(allocator);
@@ -129,34 +121,34 @@ fn traceBoxThroughTree( // `CM_TraceThroughTree` + `CM_TraceThroughLeaf`
         .start_fraction = 0.0,
         .end_fraction = 1.0,
     });
-    
+
     var trace_result = TraceResult.noCollision(end);
     var solid_on_start = false;
     var solid_on_end = false;
     var solid_entire = false;
 
-    while(search_stack.pop()) |segment| {
-        if(trace_result.fraction <= segment.start_fraction) continue;
-        
+    while (search_stack.pop()) |segment| {
+        if (trace_result.fraction <= segment.start_fraction) continue;
+
         const node_num = segment.node_num;
         if (node_num < 0) { // Leaf
             const leaf = leaves[decodeIndex(node_num)];
             const lbfirst: usize = @intCast(leaf.first_leaf_brush);
             const lbnum: usize = @intCast(leaf.num_leaf_brushes);
-            for(leafbrushes[lbfirst .. lbfirst+lbnum]) |leaf_brush| {
+            for (leafbrushes[lbfirst .. lbfirst + lbnum]) |leaf_brush| {
                 const brushnum = @as(usize, @intCast(leaf_brush));
-                
+
                 if (visited.isSet(brushnum)) continue;
                 visited.set(brushnum);
                 const brush = &brushes[brushnum];
                 const contents_flags: ContentsFlags = @fromBackingInt(brush.contents);
-                if(!contents_flags.andMask(mask).hasAny()) continue;
-                
+                if (!contents_flags.andMask(mask).hasAny()) continue;
+
                 var result = traceBoxThroughBrush(start, end, lmins, lmaxs, brush, epsilon);
-                if(!solid_on_start) solid_on_start = result.solid_on_start;
-                if(!solid_on_end) solid_on_end = result.solid_on_end;
-                if(!solid_entire) solid_entire = result.solid_entire;
-        
+                if (!solid_on_start) solid_on_start = result.solid_on_start;
+                if (!solid_on_end) solid_on_end = result.solid_on_end;
+                if (!solid_entire) solid_entire = result.solid_entire;
+
                 if (result.fraction == 0) {
                     result.solid_on_start = solid_on_start;
                     result.solid_on_end = solid_on_end;
@@ -171,7 +163,7 @@ fn traceBoxThroughTree( // `CM_TraceThroughTree` + `CM_TraceThroughLeaf`
             const plane = node.plane;
             const p1 = segment.start;
             const p2 = segment.end;
-            const start_sdist, const end_sdist, const offset = switch(plane.ty) {
+            const start_sdist, const end_sdist, const offset = switch (plane.ty) {
                 .pos_x => .{
                     p1[0] - plane.signed_dist,
                     p2[0] - plane.signed_dist,
@@ -205,14 +197,11 @@ fn traceBoxThroughTree( // `CM_TraceThroughTree` + `CM_TraceThroughLeaf`
                 .non_axial => .{
                     dotProduct(plane.normal, p1) - plane.signed_dist,
                     dotProduct(plane.normal, p2) - plane.signed_dist,
-                    dotProduct(
-                        .{
-                            @abs(plane.normal[0]),
-                            @abs(plane.normal[1]),
-                            @abs(plane.normal[2]),
-                        },
-                        .{extent_x, extent_y, extent_z}
-                    ),
+                    dotProduct(.{
+                        @abs(plane.normal[0]),
+                        @abs(plane.normal[1]),
+                        @abs(plane.normal[2]),
+                    }, .{ extent_x, extent_y, extent_z }),
                 },
             };
             const p1f = segment.start_fraction;
@@ -240,12 +229,12 @@ fn traceBoxThroughTree( // `CM_TraceThroughTree` + `CM_TraceThroughLeaf`
                     const f2 = clampZeroOne((start_sdist + offset + epsilon) / (start_sdist - end_sdist));
                     const num0 = node.back;
                     const num1 = node.front;
-                    
+
                     const mid_fract_1 = float1Lerp(p1f, p2f, f1);
                     const mid_fract_2 = float1Lerp(p1f, p2f, f2);
                     const mid_pos_1 = float3Lerp(p1, p2, f1);
                     const mid_pos_2 = float3Lerp(p1, p2, f2);
-                    
+
                     try search_stack.appendSlice(allocator, &.{ // LIFO: closer last (`mid_fract_2 >= p1f`)
                         .{
                             .node_num = num1,
@@ -267,7 +256,7 @@ fn traceBoxThroughTree( // `CM_TraceThroughTree` + `CM_TraceThroughLeaf`
                     const f2 = clampZeroOne((start_sdist - offset - epsilon) / (start_sdist - end_sdist));
                     const num0 = node.front;
                     const num1 = node.back;
-                    
+
                     const mid_fract_1 = float1Lerp(p1f, p2f, f1);
                     const mid_fract_2 = float1Lerp(p1f, p2f, f2);
                     const mid_pos_1 = float3Lerp(p1, p2, f1);
@@ -331,7 +320,7 @@ fn traceBoxThroughBrush(
     epsilon: f32, // `epsilon` comes from outside, kind of DI, in case of BSP scaling. (default is 0.125)
 ) TraceResult {
     if (brush.sides.len == 0) return .noCollision(end); // No sides means no collision, so...
-    
+
     var enter_fraction: f32 = -1.0;
     var leave_fraction: f32 = 1.0;
     var started_outside: bool = false;
@@ -369,7 +358,6 @@ fn traceBoxThroughBrush(
         }
     }
 
-    
     if (!started_outside) {
         if (!ended_outside) {
             return .{
@@ -437,16 +425,18 @@ inline fn float3Lerp(from: [3]f32, to: [3]f32, value: f32) [3]f32 {
 
 inline fn getClosest(mins: [3]f32, maxs: [3]f32, normal: [3]f32) [3]f32 {
     return .{
-        if(normal[0] >= 0) mins[0] else maxs[0],
-        if(normal[1] >= 0) mins[1] else maxs[1],
-        if(normal[2] >= 0) mins[2] else maxs[2],
+        if (normal[0] >= 0) mins[0] else maxs[0],
+        if (normal[1] >= 0) mins[1] else maxs[1],
+        if (normal[2] >= 0) mins[2] else maxs[2],
     };
 }
 
 // Duplicated Functions Belows (collision/point_and_box.zig)
 
 inline fn dotProduct(p0: [3]f32, p1: [3]f32) f32 {
-    return  (p0[0] * p1[0]) + (p0[1] * p1[1]) + (p0[2] * p1[2]);
+    return (p0[0] * p1[0]) + (p0[1] * p1[1]) + (p0[2] * p1[2]);
 }
 
-inline fn decodeIndex(num: i32) usize { return @intCast(-1 - num); }
+inline fn decodeIndex(num: i32) usize {
+    return @intCast(-1 - num);
+}

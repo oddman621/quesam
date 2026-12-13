@@ -44,21 +44,25 @@ pub fn build(b: *std.Build) void {
 
     quesam.addImport("janet", janet);
 
+    // bsp
+    const bsp = b.createModule(.{
+        .root_source_file = b.path("mod/bsp/root.zig"),
+        .target = target,
+    });
+    quesam.addImport("bsp", bsp);
+
     protoApp(b, quesam, target, optimize);
 
-    const quesam_test = b.createModule(.{
-        .root_source_file = b.path("src/root.zig"),
-        .target = target,
-        .optimize = optimize,
+    // Test
+    const bsp_mod_tests = b.addTest(.{
+        .root_module = bsp,
     });
-
-    const mod_tests = b.addTest(.{
-        .root_module = quesam_test,
-    });
-    const run_mod_tests = b.addRunArtifact(mod_tests);
+    const run_bsp_mod_tests = b.addRunArtifact(bsp_mod_tests);
+    //run_bsp_mod_tests.has_side_effects = true;
+    run_bsp_mod_tests.stdio = .inherit;
 
     const test_step = b.step("test", "Run tests");
-    test_step.dependOn(&run_mod_tests.step);
+    test_step.dependOn(&run_bsp_mod_tests.step);
 }
 
 // What can you actually do if you make actual game?

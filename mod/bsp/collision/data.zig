@@ -2,20 +2,20 @@ const std = @import("std");
 // TODO: Model Collision
 // TODO: Patch Collision
 
-pub const CollisionLeafBrush = i32;
+pub const CollisionLeafBrush = u32;
 
 pub const CollisionBrushSide = struct {
     plane: *const CollisionPlane,
     surface_flags: u32,
-    shader_num: i32,
+    shader_num: u32,
 };
 
 pub const CollisionBrush = struct {
-    shader_num: i32,
+    shader_num: u32,
     contents: u32,
     mins: [3]f32,
     maxs: [3]f32,
-    num_sides: i32, // no use
+    num_sides: u32, // no use?
     sides: []const CollisionBrushSide,
 };
 
@@ -48,7 +48,7 @@ pub const ContentsFlags = packed struct(u32) {
     body: bool = false,
     corpse: bool = false,
     detail: bool = false,
-        
+
     structural: bool = false,
     translucent: bool = false,
     trigger: bool = false,
@@ -102,7 +102,9 @@ pub const ContentsFlags = packed struct(u32) {
         const masked = @backingInt(self) & @backingInt(mask);
         return @fromBackingInt(masked);
     }
-    pub inline fn hasAny(self: ContentsFlags) bool { return @backingInt(self) != 0; }
+    pub inline fn hasAny(self: ContentsFlags) bool {
+        return @backingInt(self) != 0;
+    }
 };
 
 pub const SurfaceFlags = packed struct(u32) {
@@ -135,7 +137,6 @@ pub const SurfaceFlags = packed struct(u32) {
     _pad2: u8 = 0,
 };
 
-
 pub const CollisionShader = struct {
     content_flags: u32,
     surface_flags: u32,
@@ -157,7 +158,6 @@ pub const CollisionPlane = struct {
     ty: PlaneAxial,
 };
 
-
 pub const CollisionNode = struct {
     plane: *const CollisionPlane,
     front: i32,
@@ -167,8 +167,14 @@ pub const CollisionNode = struct {
 pub const CollisionLeaf = struct {
     cluster: i32,
     area: i32,
-    first_leaf_brush: i32,
-    num_leaf_brushes: i32,
-    first_leaf_surface: i32,
-    num_leaf_surfaces: i32,
+    first_leaf_brush: u32,
+    num_leaf_brushes: u32,
+    first_leaf_surface: u32,
+    num_leaf_surfaces: u32,
+};
+
+pub const CollisionModel = union(enum) {
+    world,
+    inline_model: u32,
+    runtime_box: struct { gmins: [3]f32, gmaxs: [3]f32 },
 };

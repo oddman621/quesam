@@ -6,54 +6,27 @@ const CollisionLeafBrush = data.CollisionLeafBrush;
 const CollisionBrush = data.CollisionBrush;
 const CollisionPlane = data.CollisionPlane;
 const ContentsFlags = data.ContentsFlags;
-
-// TODO: Model Collision
-// TODO: Patch Collision
+const CollisionModel = data.CollisionModel;
 
 // BOX QUERY
 
-pub fn testBox(
-    nodes: []const CollisionNode,
-    leaves: []const CollisionLeaf,
-    leafbrushes: []const CollisionLeafBrush,
-    brushes: []const CollisionBrush,
-    gmins: [3]f32,
-    gmaxs: [3]f32,
-    contents_mask: ContentsFlags.Mask,
-) !bool {
-    var buffer: [4096]u8 = undefined;
-    var fba = std.heap.FixedBufferAllocator.init(buffer[0..]);
-    const allocator = fba.allocator();
-    const qbrushes = try boxBrushes(allocator, nodes, leaves, leafbrushes, brushes, gmins, gmaxs);
-    // defer allocator.free(qbrushes);
-
-    for(qbrushes) |brushnum| {
-        const brush = brushes[brushnum];
-        const contents_flags: ContentsFlags = @fromBackingInt(brush.contents);
-        if(!contents_flags.andMask(contents_mask).hasAny()) continue;
-        if(testBoxInBrush(gmins, gmaxs, &brushes[brushnum])) return true;
-    }
-    return false;
-}
-
-
 // Narrow
-fn testBoxInBrush(
+pub fn testBoxInBrush(
     gmins: [3]f32,
     gmaxs: [3]f32,
     brush: *const CollisionBrush,
 ) bool {
-    if(!aabbOverlaps(gmins, gmaxs, brush.mins, brush.maxs)) return false;
+    if (!aabbOverlaps(gmins, gmaxs, brush.mins, brush.maxs)) return false;
 
-    for(brush.sides[6..]) |side| {
-        if(boxOnPlaneSide(gmins, gmaxs, side.plane) == .front) return false;
+    for (brush.sides[6..]) |side| {
+        if (boxOnPlaneSide(gmins, gmaxs, side.plane) == .front) return false;
     }
 
     return true;
 }
 
 // Broad
-fn boxBrushes(
+pub fn boxBrushes(
     allocator: std.mem.Allocator,
     nodes: []const CollisionNode,
     leaves: []const CollisionLeaf,
@@ -64,7 +37,7 @@ fn boxBrushes(
 ) ![]usize {
     var list = std.ArrayList(usize).empty;
     defer list.deinit(allocator);
-        
+
     const leafnums = try boxLeafNums(allocator, nodes, gmins, gmaxs);
     defer allocator.free(leafnums);
 
@@ -73,10 +46,10 @@ fn boxBrushes(
 
     for (leafnums) |leaf_num| {
         const leaf = leaves[leaf_num];
-            
+
         const first_leaf_brush = @as(usize, @intCast(leaf.first_leaf_brush));
         const leaf_brush_count = @as(usize, @intCast(leaf.num_leaf_brushes));
-        for(first_leaf_brush .. first_leaf_brush + leaf_brush_count) |leaf_brush_num| {
+        for (first_leaf_brush..first_leaf_brush + leaf_brush_count) |leaf_brush_num| {
             const brushnum = @as(usize, @intCast(leafbrushes[leaf_brush_num]));
             if (visited.isSet(brushnum)) continue;
             visited.set(brushnum);
@@ -103,10 +76,10 @@ fn boxLeafNums(
     try search_stack.append(allocator, 0);
 
     while (search_stack.pop()) |node_num| {
-        if (node_num >= 0){
+        if (node_num >= 0) {
             const node = nodes[@as(usize, @intCast(node_num))];
-                
-            switch(boxOnPlaneSide(gmins, gmaxs, node.plane)) {
+
+            switch (boxOnPlaneSide(gmins, gmaxs, node.plane)) {
                 .front => try search_stack.append(allocator, node.front),
                 .back => try search_stack.append(allocator, node.back),
                 .both => {
@@ -123,7 +96,6 @@ fn boxLeafNums(
     return try list.toOwnedSlice(allocator);
 }
 
-
 const PlaneSide = enum {
     front,
     back,
@@ -132,34 +104,22 @@ const PlaneSide = enum {
 fn boxOnPlaneSide(gmins: [3]f32, gmaxs: [3]f32, plane: *const CollisionPlane) PlaneSide {
     switch (plane.ty) {
         .pos_x => {
-            if (plane.signed_dist <= gmins[0]) return .front
-            else if (plane.signed_dist >= gmaxs[0]) return .back
-            else return .both;
+            if (plane.signed_dist <= gmins[0]) return .front else if (plane.signed_dist >= gmaxs[0]) return .back else return .both;
         },
         .neg_x => {
-            if (-plane.signed_dist >= gmaxs[0]) return .front
-            else if (-plane.signed_dist <= gmins[0]) return .back
-            else return .both;
+            if (-plane.signed_dist >= gmaxs[0]) return .front else if (-plane.signed_dist <= gmins[0]) return .back else return .both;
         },
         .pos_y => {
-            if (plane.signed_dist <= gmins[1]) return .front
-            else if (plane.signed_dist >= gmaxs[1]) return .back
-            else return .both;
+            if (plane.signed_dist <= gmins[1]) return .front else if (plane.signed_dist >= gmaxs[1]) return .back else return .both;
         },
         .neg_y => {
-            if (-plane.signed_dist >= gmaxs[1]) return .front
-            else if (-plane.signed_dist <= gmins[1]) return .back
-            else return .both;
+            if (-plane.signed_dist >= gmaxs[1]) return .front else if (-plane.signed_dist <= gmins[1]) return .back else return .both;
         },
         .pos_z => {
-            if (plane.signed_dist <= gmins[2]) return .front
-            else if (plane.signed_dist >= gmaxs[2]) return .back
-            else return .both;
+            if (plane.signed_dist <= gmins[2]) return .front else if (plane.signed_dist >= gmaxs[2]) return .back else return .both;
         },
         .neg_z => {
-            if (-plane.signed_dist >= gmaxs[2]) return .front
-            else if (-plane.signed_dist <= gmins[2]) return .back
-            else return .both;
+            if (-plane.signed_dist >= gmaxs[2]) return .front else if (-plane.signed_dist <= gmins[2]) return .back else return .both;
         },
         .non_axial => {
             var min_proj: f32 = 0.0; // nearest
@@ -189,13 +149,10 @@ fn boxOnPlaneSide(gmins: [3]f32, gmaxs: [3]f32, plane: *const CollisionPlane) Pl
                 max_proj += plane.normal[2] * gmins[2];
             }
 
-            if (min_proj >= plane.signed_dist) return .front
-            else if (max_proj < plane.signed_dist) return .back
-            else return .both;
+            if (min_proj >= plane.signed_dist) return .front else if (max_proj < plane.signed_dist) return .back else return .both;
         },
     }
 }
-
 
 // POINT QUERY
 
@@ -205,17 +162,13 @@ pub fn pointContents(
     leafbrushes: []const CollisionLeafBrush,
     brushes: []const CollisionBrush,
     p: [3]f32,
-    model_num: u32,
+    model: CollisionModel,
 ) ContentsFlags {
-    var leaf: CollisionLeaf = undefined;
-    if (model_num == 0) { // worldspawn 
-        const leaf_num = pointLeafNum(nodes, p);
-        leaf = leaves[leaf_num];
-    } else {
-        // TODO: model case not implemented
-        return .{};
-    }
-            
+    if (model != .world) return .{}; // TODO: Only world model case implemented for now.
+
+    const leaf_num = pointLeafNum(nodes, p);
+    const leaf = leaves[leaf_num];
+
     const first: usize = @intCast(leaf.first_leaf_brush);
     const count: usize = @intCast(leaf.num_leaf_brushes);
 
@@ -236,7 +189,7 @@ pub fn pointContents(
             contents |= brush.contents;
         }
     }
-    return @bitCast(contents);    
+    return @bitCast(contents);
 }
 
 fn pointLeafNum(nodes: []const CollisionNode, p: [3]f32) usize {
@@ -255,7 +208,7 @@ fn pointLeafNum(nodes: []const CollisionNode, p: [3]f32) usize {
             .neg_z => -p[2] - plane.signed_dist,
         };
 
-        if (d < 0) { 
+        if (d < 0) {
             num = node.back;
         } else {
             num = node.front;
@@ -264,22 +217,22 @@ fn pointLeafNum(nodes: []const CollisionNode, p: [3]f32) usize {
     return decodeIndex(num);
 }
 
-
 // HELPERS
 
-inline fn decodeIndex(num: i32) usize { return @intCast(-1 - num); }
+inline fn decodeIndex(num: i32) usize {
+    return @intCast(-1 - num);
+}
 
 inline fn aabbOverlaps(min0: [3]f32, max0: [3]f32, min1: [3]f32, max1: [3]f32) bool {
 
     // If you want to make `aabbTouches`, the sign will be `>` and `<`.
-    for(0..3) |i| {
-        if(min0[i] >= max1[i]) return false;
-        if(max0[i] <= min1[i]) return false;
+    for (0..3) |i| {
+        if (min0[i] >= max1[i]) return false;
+        if (max0[i] <= min1[i]) return false;
     }
     return true;
 }
-        
-inline fn dotProduct(p0: [3]f32, p1: [3]f32) f32 {
-    return  (p0[0] * p1[0]) + (p0[1] * p1[1]) + (p0[2] * p1[2]);
-}
 
+inline fn dotProduct(p0: [3]f32, p1: [3]f32) f32 {
+    return (p0[0] * p1[0]) + (p0[1] * p1[1]) + (p0[2] * p1[2]);
+}
