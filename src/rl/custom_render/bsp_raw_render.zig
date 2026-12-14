@@ -1,41 +1,29 @@
 const std = @import("std");
 const rl = @import("raylib");
-
 const gl = rl.gl;
 
-const bsp = @import("bsp");
-pub const BspRaw = bsp.BspRaw;
-const SurfaceMesh = bsp.SurfaceMesh;
-
-const bsp_utils = bsp.bsp_raw_utils;
-const createSurfaceMeshes = bsp_utils.createSurfaceMeshes;
-const destroySurfaceMeshes = bsp_utils.destroySurfaceMeshes;
-const groupIndicesByBaseMaterial = bsp_utils.groupIndicesByBaseMaterial;
+const bsp_mod = @import("bsp");
+const Bsp = bsp_mod.Bsp;
 
 const Mesh = @import("mesh.zig").GlMesh;
-
 const DiffLightShader = @import("shader.zig").GlDiffLightShader;
 
 pub const BspDiffLightRenderer = struct {
     mesh: Mesh,
-    surface_meshes: []SurfaceMesh,
-    surface_indices: []usize, // temp member, should be deleted after test
-
     shader: DiffLightShader,
     diffuses: []?rl.Texture,
     lightmaps: []rl.Texture,
 
-    pub fn renderWhole(self: *const BspDiffLightRenderer, allocator: std.mem.Allocator) !void {
-        const indice_group = try groupIndicesByBaseMaterial(
-            allocator,
-            self.surface_meshes,
-        );
+    pub fn renderWhole(self: *const BspDiffLightRenderer, allocator: std.mem.Allocator, bsp: Bsp) !void {
+        const indice_group = try bsp.surface_meshes.groupWholeMeshesByBaseMaterial(allocator);
         defer indice_group.deinit(allocator);
         const elements = indice_group.list;
         const entries = indice_group.entries;
         const view = gl.rlGetMatrixModelview();
         const proj = gl.rlGetMatrixProjection();
         const white_texid = gl.rlGetTextureIdDefault();
+
+        std.debug.print("{d} {d}\n", .{ bsp.bsp_raw.draw_indices.len, elements.len });
 
         gl.rlDrawRenderBatchActive();
 
@@ -65,7 +53,6 @@ pub const BspDiffLightRenderer = struct {
             const lighttex_id = if (material.lightmap_num < 0) white_texid else self.lightmaps[@intCast(material.lightmap_num)].id;
 
             self.shader.setDiffuse(difftex.id);
-            //self.shader.setDiffuse(white_texid);
             self.shader.setLightmap(lighttex_id);
             const byte_offset: usize = @intCast(entry.offset * @sizeOf(u16));
             const count: i32 = @intCast(entry.count);
@@ -83,25 +70,48 @@ pub const BspDiffLightRenderer = struct {
         }
         allocator.free(self.lightmaps);
         self.shader.deinit();
-        allocator.free(self.surface_indices);
-        destroySurfaceMeshes(allocator, self.surface_meshes);
         self.mesh.deinit();
     }
 
-    pub fn init(allocator: std.mem.Allocator, io: std.Io, bsp_raw: BspRaw) !BspDiffLightRenderer {
-        const diffuse_textures = try loadDiffuseTextures(allocator, io, &bsp_raw);
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, bsp: Bsp) !BspDiffLightRenderer {
+
+        // Shader
+        const shader = try DiffLightShader.init();
+        errdefer shader.deinit();
+
+        // Textures (Diffuse)
+        const diffuse_textures = blk: {
+            const bsp_shaders = bsp.bsp_raw.shaders;
+            var diffuse_textures = try allocator.alloc(?rl.Texture, bsp_shaders.len);
+            errdefer {
+                for (diffuse_textures) |maybe| if (maybe) |difftex|
+                    rl.unloadTexture(difftex);
+                allocator.free(diffuse_textures);
+            }
+            const missing_image = try rl.loadImageFromMemory(".png", @embedFile("missing.png"));
+            defer missing_image.unload();
+            for (0..diffuse_textures.len) |i| {
+                const name = bsp_shaders[i].name;
+                const idx = std.mem.indexOfScalar(u8, &name, 0).?;
+                const path = name[0..idx :0];
+                if (std.mem.eql(u8, path, "noshader")) {
+                    diffuse_textures[i] = null;
+                } else {
+                    diffuse_textures[i] = loadTextureFromShaderPath(io, path) catch try rl.loadTextureFromImage(missing_image);
+                    rl.setTextureFilter(diffuse_textures[i].?, .bilinear);
+                }
+            }
+            break :blk diffuse_textures;
+        };
         errdefer {
             for (diffuse_textures) |difftex| {
                 if (difftex) |texture| rl.unloadTexture(texture);
             }
             allocator.free(diffuse_textures);
         }
-        for (diffuse_textures) |difftex| {
-            if (difftex) |t| {
-                rl.setTextureFilter(t, .bilinear);
-            }
-        }
-        const lightmap_textures = try loadLightmapTexture(allocator, bsp_raw.lightmaps);
+
+        // Textures (Lightmap)
+        const lightmap_textures = try loadLightmapTexture(allocator, bsp.bsp_raw.lightmaps);
         errdefer {
             for (lightmap_textures) |texture| {
                 rl.unloadTexture(texture);
@@ -111,21 +121,59 @@ pub const BspDiffLightRenderer = struct {
         for (lightmap_textures) |lighttex|
             rl.setTextureFilter(lighttex, .bilinear);
 
-        const shader = try DiffLightShader.init();
-        errdefer shader.deinit();
-        const mesh = try createBspMesh(allocator, &bsp_raw);
-        errdefer mesh.deinit();
-        const surface_meshes = try createSurfaceMeshes(allocator, &bsp_raw);
-        var surface_indices = try std.ArrayList(usize).initCapacity(allocator, bsp_raw.draw_indices.len);
-        defer surface_indices.deinit(allocator);
-        for (bsp_raw.draw_indices) |di| {
-            surface_indices.appendAssumeCapacity(@intCast(di));
-        }
+        // Bsp GlMesh
+        const mesh = blk: {
+            const group = try bsp.surface_meshes.groupWholeMeshesByBaseMaterial(allocator);
+            defer group.deinit(allocator);
+
+            break :blk try Mesh.init(.{
+                .vertex_data = std.mem.sliceAsBytes(bsp.bsp_raw.draw_vertices),
+                .element_indices = group.list,
+                .vertex_dynamic = false,
+                .element_dynamic = true,
+                .stride = @intCast(@sizeOf(@TypeOf(bsp.bsp_raw.draw_vertices[0]))),
+                .attributes = &.{
+                    .{
+                        .index = 0,
+                        .comp_size = 3,
+                        .ty = .float,
+                        .normalized = false,
+                        .offset = 0,
+                    },
+                    .{
+                        .index = 1,
+                        .comp_size = 2,
+                        .ty = .float,
+                        .normalized = false,
+                        .offset = 4 * 3,
+                    },
+                    .{
+                        .index = 5,
+                        .comp_size = 2,
+                        .ty = .float,
+                        .normalized = false,
+                        .offset = 4 * 3 + 4 * 2,
+                    },
+                    .{
+                        .index = 2,
+                        .comp_size = 3,
+                        .ty = .float,
+                        .normalized = false,
+                        .offset = 4 * 3 + 4 * 2 + 4 * 2,
+                    },
+                    .{
+                        .index = 3,
+                        .comp_size = 4,
+                        .ty = .unsigned_byte,
+                        .normalized = true,
+                        .offset = 4 * 3 + 4 * 2 + 4 * 2 + 4 * 3,
+                    },
+                },
+            });
+        };
 
         return .{
             .mesh = mesh,
-            .surface_meshes = surface_meshes,
-            .surface_indices = try surface_indices.toOwnedSlice(allocator),
             .shader = shader,
             .diffuses = diffuse_textures,
             .lightmaps = lightmap_textures,
@@ -133,90 +181,10 @@ pub const BspDiffLightRenderer = struct {
     }
 };
 
-///////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-fn createBspMesh(
-    allocator: std.mem.Allocator,
-    bsp_raw: *const BspRaw,
-) !Mesh {
-    var indices = try std.ArrayList(u16).initCapacity(allocator, bsp_raw.draw_indices.len);
-    defer indices.deinit(allocator);
-    for (bsp_raw.draw_indices) |idx| {
-        indices.appendAssumeCapacity(@intCast(idx));
-    }
-
-    return Mesh.init(.{
-        .vertex_data = std.mem.sliceAsBytes(bsp_raw.draw_vertices),
-        .element_indices = indices.items,
-        .vertex_dynamic = false,
-        .element_dynamic = true,
-        .stride = @intCast(@sizeOf(@TypeOf(bsp_raw.draw_vertices[0]))),
-        .attributes = &.{
-            .{
-                .index = 0,
-                .comp_size = 3,
-                .ty = .float,
-                .normalized = false,
-                .offset = 0,
-            },
-            .{
-                .index = 1,
-                .comp_size = 2,
-                .ty = .float,
-                .normalized = false,
-                .offset = 4 * 3,
-            },
-            .{
-                .index = 5,
-                .comp_size = 2,
-                .ty = .float,
-                .normalized = false,
-                .offset = 4 * 3 + 4 * 2,
-            },
-            .{
-                .index = 2,
-                .comp_size = 3,
-                .ty = .float,
-                .normalized = false,
-                .offset = 4 * 3 + 4 * 2 + 4 * 2,
-            },
-            .{
-                .index = 3,
-                .comp_size = 4,
-                .ty = .unsigned_byte,
-                .normalized = true,
-                .offset = 4 * 3 + 4 * 2 + 4 * 2 + 4 * 3,
-            },
-        },
-    });
-}
-
-fn loadDiffuseTextures(allocator: std.mem.Allocator, io: std.Io, bsp_raw: *const BspRaw) ![]?rl.Texture {
-    const missing_image = try rl.loadImageFromMemory(".png", @embedFile("missing.png"));
-    defer missing_image.unload();
-    const bsp_shaders = bsp_raw.shaders;
-    var diffuse_textures = try allocator.alloc(?rl.Texture, bsp_shaders.len);
-    @memset(diffuse_textures, null);
-    errdefer {
-        for (diffuse_textures) |maybe| if (maybe) |difftex|
-            rl.unloadTexture(difftex);
-        allocator.free(diffuse_textures);
-    }
-    for (0..diffuse_textures.len) |i| {
-        const name = bsp_shaders[i].name;
-        const idx = std.mem.indexOfScalar(u8, &name, 0).?;
-        const path = name[0..idx :0];
-        if (std.mem.eql(u8, path, "noshader")) {
-            diffuse_textures[i] = null;
-        } else {
-            diffuse_textures[i] = loadTextureFromShaderPath(io, path) catch try rl.loadTextureFromImage(missing_image);
-        }
-    }
-
-    return diffuse_textures;
-}
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////
+// Helpers Functions below
+
+// Raylib Dependent
 
 fn loadLightmapTexture(allocator: std.mem.Allocator, lightmaps: []const [128][128][3]u8) ![]rl.Texture {
     const lightmap_textures = try allocator.alloc(rl.Texture, lightmaps.len);
@@ -253,7 +221,7 @@ fn loadTextureFromShaderPath(io: std.Io, shader_path: []const u8) !rl.Texture {
     }
 }
 
-/////////////////////////////////////////////////////////////////////////////////////////////////////
+// Independent
 
 fn findImagePathWithoutExt(
     allocator: std.mem.Allocator,

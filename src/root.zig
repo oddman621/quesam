@@ -2,7 +2,8 @@ const std = @import("std");
 
 pub const rl = @import("raylib");
 pub const camera = @import("rl/camera.zig");
-pub const custom_bsp_render = @import("rl/custom_render/bsp_render.zig");
+pub const BspDiffLightRenderer = @import("rl/custom_render/bsp_raw_render.zig").BspDiffLightRenderer;
+pub const Bsp = @import("bsp").Bsp;
 
 // Do not use, These should be refactored,
 // pub const janet = @import("janet");
@@ -14,3 +15,4 @@ pub const custom_bsp_render = @import("rl/custom_render/bsp_render.zig");
 // imports for zls
 //const _ = @import("rl/rlgl/mesh.zig");
 const _1 = @import("rl/custom_render/shader.zig");
+const _0 = @import("rl/custom_render/bsp_raw_render.zig");
