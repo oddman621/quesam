@@ -3,7 +3,10 @@ const std = @import("std");
 pub const rl = @import("raylib");
 pub const camera = @import("rl/camera.zig");
 pub const BspDiffLightRenderer = @import("rl/custom_render/bsp_raw_render.zig").BspDiffLightRenderer;
-pub const Bsp = @import("bsp").Bsp;
+const bsp = @import("bsp");
+pub const BspRaw = bsp.BspRaw;
+pub const SurfaceMeshes = bsp.SurfaceMeshes;
+pub const CollisionMap = bsp.CollisionMap;
 
 // Do not use, These should be refactored,
 // pub const janet = @import("janet");

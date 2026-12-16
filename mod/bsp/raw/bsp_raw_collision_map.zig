@@ -17,7 +17,7 @@ const BspRaw = raw.BspRaw;
 
 const collision_static = @import("collision/static.zig");
 const collision_trace = @import("collision/trace.zig");
-const TraceResult = collision_trace.TraceResult;
+pub const TraceResult = collision_trace.TraceResult;
 
 pub const BspRawCollisionMap = struct {
     planes: []const CollisionPlane,

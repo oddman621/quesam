@@ -3,8 +3,8 @@ const std = @import("std");
 const quesam = @import("quesam");
 const rl = quesam.rl;
 const camera = quesam.camera;
-const Bsp = quesam.Bsp;
 const BspRenderer = quesam.BspDiffLightRenderer;
+const BspRaw = quesam.BspRaw;
 
 pub fn main(init: std.process.Init) !void {
     try runRaylibApp(init.gpa, init.io);
@@ -26,15 +26,8 @@ fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
     defer rl.unloadRenderTexture(target);
     rl.setTextureFilter(target.texture, .point);
 
-    const bsp = try Bsp.init(io, allocator, "assets/maps/mytest.bsp");
-    defer bsp.deinit(allocator);
-
-    for (bsp.surface_meshes.meshes) |mesh| {
-        std.debug.print("{any}\n", .{mesh.vertex_indices});
-    }
-    for (bsp.bsp_raw.draw_vertices, 0..) |vertex, i| {
-        std.debug.print("Vertex {d}: {any}\n", .{ i, vertex });
-    }
+    const bsp = try BspRaw.load(io, allocator, "assets/maps/mytest.bsp");
+    defer bsp.unload(allocator);
 
     const bsp_renderer = try BspRenderer.init(allocator, io, bsp);
     defer bsp_renderer.deinit(allocator);
@@ -81,7 +74,7 @@ fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
                 defer rl.endMode3D();
 
                 rl.clearBackground(.dark_green);
-                try bsp_renderer.renderWhole(allocator, bsp);
+                bsp_renderer.renderWorldModel();
             }
 
             const pos_print = try std.fmt.allocPrintSentinel(

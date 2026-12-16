@@ -3,7 +3,8 @@ const rl = @import("raylib");
 const gl = rl.gl;
 
 const bsp_mod = @import("bsp");
-const Bsp = bsp_mod.Bsp;
+const Bsp = bsp_mod.BspRaw;
+const SurfaceMeshes = bsp_mod.SurfaceMeshes;
 
 const Mesh = @import("mesh.zig").GlMesh;
 const DiffLightShader = @import("shader.zig").GlDiffLightShader;
@@ -13,18 +14,9 @@ pub const BspDiffLightRenderer = struct {
     shader: DiffLightShader,
     diffuses: []?rl.Texture,
     lightmaps: []rl.Texture,
+    surface_meshes: SurfaceMeshes,
 
-    pub fn renderWhole(self: *const BspDiffLightRenderer, allocator: std.mem.Allocator, bsp: Bsp) !void {
-        const indice_group = try bsp.surface_meshes.groupWholeMeshesByBaseMaterial(allocator);
-        defer indice_group.deinit(allocator);
-        const elements = indice_group.list;
-        const entries = indice_group.entries;
-        const view = gl.rlGetMatrixModelview();
-        const proj = gl.rlGetMatrixProjection();
-        const white_texid = gl.rlGetTextureIdDefault();
-
-        std.debug.print("{d} {d}\n", .{ bsp.bsp_raw.draw_indices.len, elements.len });
-
+    pub fn renderWorldModel(self: BspDiffLightRenderer) void {
         gl.rlDrawRenderBatchActive();
 
         gl.rlEnableBackfaceCulling();
@@ -34,46 +26,36 @@ pub const BspDiffLightRenderer = struct {
             gl.rlDisableBackfaceCulling();
         }
 
+        const view = gl.rlGetMatrixModelview();
+        const proj = gl.rlGetMatrixProjection();
         self.shader.setShader(proj, view);
         defer self.shader.unsetShader();
 
-        if (!gl.rlEnableVertexArray(self.mesh.vao)) return error.FailedToEnableVertexArray;
+        if (!gl.rlEnableVertexArray(self.mesh.vao)) return;
         defer gl.rlDisableVertexArray();
 
-        gl.rlUpdateVertexBufferElements(
-            self.mesh.ebo,
-            @ptrCast(elements.ptr),
-            @intCast(elements.len * @sizeOf(u16)),
-            0,
-        );
-
-        for (entries) |entry| {
-            const material = entry.data;
-            const difftex = self.diffuses[@intCast(material.shader_num)] orelse continue;
-            const lighttex_id = if (material.lightmap_num < 0) white_texid else self.lightmaps[@intCast(material.lightmap_num)].id;
-
+        const world = self.surface_meshes.getVertexModel(0).?;
+        const white_texid = gl.rlGetTextureIdDefault();
+        for (world.batch.entries) |entry| {
+            const difftex_index = entry.base_material.shader_num;
+            const difftex = self.diffuses[@intCast(difftex_index)] orelse continue;
+            const lighttex_index = entry.base_material.lightmap_num;
+            const lighttex_id = if (lighttex_index < 0) white_texid else self.lightmaps[@intCast(lighttex_index)].id;
             self.shader.setDiffuse(difftex.id);
             self.shader.setLightmap(lighttex_id);
-            const byte_offset: usize = @intCast(entry.offset * @sizeOf(u16));
-            const count: i32 = @intCast(entry.count);
-            gl.rlDrawVertexArrayElements(0, count, @ptrFromInt(byte_offset));
-        }
-    }
 
-    pub fn deinit(self: *const BspDiffLightRenderer, allocator: std.mem.Allocator) void {
-        for (self.diffuses) |difftex| {
-            if (difftex) |t| rl.unloadTexture(t);
+            const offset = world.offset + entry.offset;
+            const count = entry.count;
+            gl.rlDrawVertexArrayElements(
+                0,
+                @intCast(count),
+                @ptrFromInt(offset * @sizeOf(u16)),
+            );
         }
-        allocator.free(self.diffuses);
-        for (self.lightmaps) |lighttex| {
-            rl.unloadTexture(lighttex);
-        }
-        allocator.free(self.lightmaps);
-        self.shader.deinit();
-        self.mesh.deinit();
     }
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, bsp: Bsp) !BspDiffLightRenderer {
+        const surface_meshes = try SurfaceMeshes.init(allocator, &bsp);
 
         // Shader
         const shader = try DiffLightShader.init();
@@ -81,7 +63,7 @@ pub const BspDiffLightRenderer = struct {
 
         // Textures (Diffuse)
         const diffuse_textures = blk: {
-            const bsp_shaders = bsp.bsp_raw.shaders;
+            const bsp_shaders = bsp.shaders;
             var diffuse_textures = try allocator.alloc(?rl.Texture, bsp_shaders.len);
             errdefer {
                 for (diffuse_textures) |maybe| if (maybe) |difftex|
@@ -111,7 +93,7 @@ pub const BspDiffLightRenderer = struct {
         }
 
         // Textures (Lightmap)
-        const lightmap_textures = try loadLightmapTexture(allocator, bsp.bsp_raw.lightmaps);
+        const lightmap_textures = try loadLightmapTexture(allocator, bsp.lightmaps);
         errdefer {
             for (lightmap_textures) |texture| {
                 rl.unloadTexture(texture);
@@ -122,62 +104,72 @@ pub const BspDiffLightRenderer = struct {
             rl.setTextureFilter(lighttex, .bilinear);
 
         // Bsp GlMesh
-        const mesh = blk: {
-            const group = try bsp.surface_meshes.groupWholeMeshesByBaseMaterial(allocator);
-            defer group.deinit(allocator);
-
-            break :blk try Mesh.init(.{
-                .vertex_data = std.mem.sliceAsBytes(bsp.bsp_raw.draw_vertices),
-                .element_indices = group.list,
-                .vertex_dynamic = false,
-                .element_dynamic = true,
-                .stride = @intCast(@sizeOf(@TypeOf(bsp.bsp_raw.draw_vertices[0]))),
-                .attributes = &.{
-                    .{
-                        .index = 0,
-                        .comp_size = 3,
-                        .ty = .float,
-                        .normalized = false,
-                        .offset = 0,
-                    },
-                    .{
-                        .index = 1,
-                        .comp_size = 2,
-                        .ty = .float,
-                        .normalized = false,
-                        .offset = 4 * 3,
-                    },
-                    .{
-                        .index = 5,
-                        .comp_size = 2,
-                        .ty = .float,
-                        .normalized = false,
-                        .offset = 4 * 3 + 4 * 2,
-                    },
-                    .{
-                        .index = 2,
-                        .comp_size = 3,
-                        .ty = .float,
-                        .normalized = false,
-                        .offset = 4 * 3 + 4 * 2 + 4 * 2,
-                    },
-                    .{
-                        .index = 3,
-                        .comp_size = 4,
-                        .ty = .unsigned_byte,
-                        .normalized = true,
-                        .offset = 4 * 3 + 4 * 2 + 4 * 2 + 4 * 3,
-                    },
+        const mesh = try Mesh.init(.{
+            .vertex_data = surface_meshes.vertices_data,
+            .element_indices = surface_meshes.vertex_elements.indices,
+            .vertex_dynamic = false,
+            .element_dynamic = false,
+            .stride = 44,
+            .attributes = &.{
+                .{
+                    .index = 0,
+                    .comp_size = 3,
+                    .ty = .float,
+                    .normalized = false,
+                    .offset = 0,
                 },
-            });
-        };
+                .{
+                    .index = 1,
+                    .comp_size = 2,
+                    .ty = .float,
+                    .normalized = false,
+                    .offset = 4 * 3,
+                },
+                .{
+                    .index = 5,
+                    .comp_size = 2,
+                    .ty = .float,
+                    .normalized = false,
+                    .offset = 4 * 3 + 4 * 2,
+                },
+                .{
+                    .index = 2,
+                    .comp_size = 3,
+                    .ty = .float,
+                    .normalized = false,
+                    .offset = 4 * 3 + 4 * 2 + 4 * 2,
+                },
+                .{
+                    .index = 3,
+                    .comp_size = 4,
+                    .ty = .unsigned_byte,
+                    .normalized = true,
+                    .offset = 4 * 3 + 4 * 2 + 4 * 2 + 4 * 3,
+                },
+            },
+        });
 
         return .{
             .mesh = mesh,
             .shader = shader,
             .diffuses = diffuse_textures,
             .lightmaps = lightmap_textures,
+            .surface_meshes = surface_meshes,
         };
+    }
+
+    pub fn deinit(self: *const BspDiffLightRenderer, allocator: std.mem.Allocator) void {
+        self.surface_meshes.deinit(allocator);
+        for (self.diffuses) |difftex| {
+            if (difftex) |t| rl.unloadTexture(t);
+        }
+        allocator.free(self.diffuses);
+        for (self.lightmaps) |lighttex| {
+            rl.unloadTexture(lighttex);
+        }
+        allocator.free(self.lightmaps);
+        self.shader.deinit();
+        self.mesh.deinit();
     }
 };
 

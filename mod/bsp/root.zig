@@ -1,20 +1,26 @@
-pub const Bsp = @import("bsp.zig").Bsp;
+const raw = @import("raw/bsp_raw.zig");
+const cm = @import("raw/bsp_raw_collision_map.zig");
+const sm = @import("raw/bsp_raw_surface_meshes.zig");
+
+pub const BspRaw = raw.BspRaw;
+pub const CollisionMap = cm.BspRawCollisionMap;
+pub const TraceResult = cm.TraceResult;
+pub const SurfaceMeshes = sm.BspRawSurfaceMeshes;
+pub const Batch = sm.VertexIndicesBatch;
+pub const VertexModel = sm.VertexModel;
+pub const VertexModelMap = sm.VertexModelMap;
 
 test {
     const std = @import("std");
-    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    std.debug.print("bsp module test\n", .{});
+    const allocator = std.testing.allocator;
 
-    const bsp = try Bsp.init(io, allocator, "assets/maps/q3dm1.bsp");
-    defer bsp.deinit(allocator);
-}
+    const bsp = try BspRaw.load(io, allocator, "assets/maps/mytest.bsp");
+    defer bsp.unload(allocator);
 
-test "debug output test" {
-    const std = @import("std");
-    std.debug.print("BSP TEST EXECUTED!\n", .{});
-    std.debug.print("BSP TEST EXECUTED!\n", .{});
-    std.debug.print("BSP TEST EXECUTED!\n", .{});
-    std.debug.print("BSP TEST EXECUTED!\n", .{});
-    try std.testing.expect(true);
+    const bsp_meshes = try SurfaceMeshes.init(allocator, &bsp);
+    defer bsp_meshes.deinit(allocator);
+
+    std.debug.print("DrawVertexes: {any}\n", .{bsp_meshes.vertices_data});
+    std.debug.print("ElementIndices: {any}\n", .{bsp_meshes.vertex_elements.indices});
 }
