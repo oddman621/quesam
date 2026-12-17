@@ -5,6 +5,7 @@ const rl = quesam.rl;
 const camera = quesam.camera;
 const BspRenderer = quesam.BspDiffLightRenderer;
 const BspRaw = quesam.BspRaw;
+const EntityIterator = quesam.EntityIterator;
 
 pub fn main(init: std.process.Init) !void {
     try runRaylibApp(init.gpa, init.io);
@@ -34,12 +35,39 @@ fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
 
     var cam = rl.Camera{
         .fovy = 45,
-        //.position = .init(654, 2053, 81),
-        .position = .init(656, 1792, 72),
+        .position = .zero(),
         .projection = .perspective,
         .up = .init(0, 0, 1), // TODO: Inconsistency up vector between raylib and bsp.
-        .target = .zero(),
+        .target = .init(0, 1, 0),
     };
+
+    var entity_iter = EntityIterator.init(bsp.entities);
+    while (entity_iter.next()) |entity| {
+        var directive_iter = entity;
+        var classname: ?[]const u8 = null;
+        var origin: ?[3]f32 = null;
+        while (directive_iter.next()) |directive| {
+            if (std.mem.eql(u8, directive.key, "classname")) {
+                classname = directive.value;
+            } else if (std.mem.eql(u8, directive.key, "origin")) {
+                var it = std.mem.tokenizeScalar(u8, directive.value, ' ');
+                const x_str = it.next() orelse continue;
+                const y_str = it.next() orelse continue;
+                const z_str = it.next() orelse continue;
+                const x = std.fmt.parseFloat(f32, x_str) catch continue;
+                const y = std.fmt.parseFloat(f32, y_str) catch continue;
+                const z = std.fmt.parseFloat(f32, z_str) catch continue;
+                origin = .{ x, y, z };
+            }
+        }
+        const name = classname orelse continue;
+        const orig = origin orelse continue;
+        if (std.mem.eql(u8, name, "info_player_start")) {
+            std.log.info("info_player_start: {any}", .{orig});
+            cam.position = .init(orig[0], orig[1], orig[2]);
+            cam.target = .init(orig[0], orig[1] + 1, orig[2]);
+        }
+    }
 
     // Set exit key for convenience
     rl.setExitKey(.escape);

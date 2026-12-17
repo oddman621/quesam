@@ -31,9 +31,9 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("mod/janet/root.zig"),
         .link_libc = true,
     });
-    janet.addIncludePath(b.path("vendor/janet"));
+    janet.addIncludePath(b.path("mod/janet/c_src"));
     janet.addCSourceFile(.{
-        .file = b.path("vendor/janet/janet.c"),
+        .file = b.path("mod/janet/c_src/janet.c"),
         .flags = &.{"-std=c99"},
     });
     if (target.result.os.tag == .windows) {

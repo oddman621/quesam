@@ -157,7 +157,7 @@ const VisData = struct {
 pub const BspRaw = struct {
     header: Header,
     bytes: []const u8,
-    entities: []const u8,
+    entities: [:0]const u8,
     shaders: []const Shader,
     planes: []const Plane,
     nodes: []const Node,
@@ -183,7 +183,7 @@ pub const BspRaw = struct {
         return .{
             .bytes = bytes,
             .header = header,
-            .entities = getViewSlice(u8, .entities, &header, bytes),
+            .entities = std.mem.sliceTo(getViewSlice(u8, .entities, &header, bytes).ptr, 0),
             .shaders = getViewSlice(Shader, .shaders, &header, bytes),
             .planes = getViewSlice(Plane, .planes, &header, bytes),
             .nodes = getViewSlice(Node, .nodes, &header, bytes),
