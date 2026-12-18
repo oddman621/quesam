@@ -78,8 +78,19 @@ pub fn traceBox(
         end[2] + offsets[2],
     };
 
-    var result = try traceBoxThroughTree(allocator, nodes, leaves, leafbrushes, brushes, mask, cstart, cend, clmins, clmaxs, epsilon, // default: 0.125
-        side_margin // default: 1.0
+    var result = try traceBoxThroughTree(
+        allocator,
+        nodes,
+        leaves,
+        leafbrushes,
+        brushes,
+        mask,
+        cstart,
+        cend,
+        clmins,
+        clmaxs,
+        epsilon, // default: 0.125
+        side_margin, // default: 1.0
     );
 
     result.end_position = float3Lerp(start, end, result.fraction);
@@ -108,7 +119,14 @@ fn traceBoxThroughTree( // `CM_TraceThroughTree` + `CM_TraceThroughLeaf`
     side_margin: f32, // default is 1.0
 ) !TraceResult {
     if (nodes.len == 0) return .noCollision(end); // This actually means that the collision data is not valid, so maybe this should be an error?
-    const extent_x, const extent_y, const extent_z = .{ (lmaxs[0] - lmins[0]) / 2, (lmaxs[1] - lmins[1]) / 2, (lmaxs[2] - lmins[2]) / 2 };
+
+    const broadAABB = getBroadAABB(start, end, lmins, lmaxs); // for broad test
+    const extent_x, const extent_y, const extent_z = .{
+        (lmaxs[0] - lmins[0]) / 2,
+        (lmaxs[1] - lmins[1]) / 2,
+        (lmaxs[2] - lmins[2]) / 2,
+    };
+
     var visited = try std.bit_set.Dynamic.initEmpty(allocator, brushes.len);
     defer visited.deinit(allocator);
 
@@ -140,9 +158,18 @@ fn traceBoxThroughTree( // `CM_TraceThroughTree` + `CM_TraceThroughLeaf`
 
                 if (visited.isSet(brushnum)) continue;
                 visited.set(brushnum);
+
                 const brush = &brushes[brushnum];
                 const contents_flags: ContentsFlags = @fromBackingInt(brush.contents);
+
+                // Broad Tests
                 if (!contents_flags.andMask(mask).hasAny()) continue;
+                if (!aabbOverlaps(
+                    broadAABB.mins,
+                    broadAABB.maxs,
+                    brush.mins,
+                    brush.maxs,
+                )) continue;
 
                 var result = traceBoxThroughBrush(start, end, lmins, lmaxs, brush, epsilon);
                 if (!solid_on_start) solid_on_start = result.solid_on_start;
@@ -407,15 +434,15 @@ fn traceBoxThroughBrush(
     }
 }
 
-inline fn clampZeroOne(value: f32) f32 {
+fn clampZeroOne(value: f32) f32 {
     return @min(1.0, @max(0.0, value));
 }
 
-inline fn float1Lerp(from: f32, to: f32, value: f32) f32 {
+fn float1Lerp(from: f32, to: f32, value: f32) f32 {
     return from + (to - from) * value;
 }
 
-inline fn float3Lerp(from: [3]f32, to: [3]f32, value: f32) [3]f32 {
+fn float3Lerp(from: [3]f32, to: [3]f32, value: f32) [3]f32 {
     return .{
         from[0] + (to[0] - from[0]) * value,
         from[1] + (to[1] - from[1]) * value,
@@ -423,7 +450,7 @@ inline fn float3Lerp(from: [3]f32, to: [3]f32, value: f32) [3]f32 {
     };
 }
 
-inline fn getClosest(mins: [3]f32, maxs: [3]f32, normal: [3]f32) [3]f32 {
+fn getClosest(mins: [3]f32, maxs: [3]f32, normal: [3]f32) [3]f32 {
     return .{
         if (normal[0] >= 0) mins[0] else maxs[0],
         if (normal[1] >= 0) mins[1] else maxs[1],
@@ -431,12 +458,43 @@ inline fn getClosest(mins: [3]f32, maxs: [3]f32, normal: [3]f32) [3]f32 {
     };
 }
 
-// Duplicated Functions Belows (collision/point_and_box.zig)
+fn getBroadAABB(
+    start: [3]f32,
+    end: [3]f32,
+    lmins: [3]f32,
+    lmaxs: [3]f32,
+) struct { mins: [3]f32, maxs: [3]f32 } {
+    return .{
+        .mins = .{
+            @min(start[0], end[0]) + lmins[0],
+            @min(start[1], end[1]) + lmins[1],
+            @min(start[2], end[2]) + lmins[2],
+        },
+        .maxs = .{
+            @max(start[0], end[0]) + lmaxs[0],
+            @max(start[1], end[1]) + lmaxs[1],
+            @max(start[2], end[2]) + lmaxs[2],
+        },
+    };
+}
 
-inline fn dotProduct(p0: [3]f32, p1: [3]f32) f32 {
+// Duplicated Functions Belows (collision/static.zig)
+
+fn dotProduct(p0: [3]f32, p1: [3]f32) f32 {
     return (p0[0] * p1[0]) + (p0[1] * p1[1]) + (p0[2] * p1[2]);
 }
 
-inline fn decodeIndex(num: i32) usize {
+fn decodeIndex(num: i32) usize {
     return @intCast(-1 - num);
+}
+
+fn aabbOverlaps(min0: [3]f32, max0: [3]f32, min1: [3]f32, max1: [3]f32) bool {
+
+    // If you want to make `aabbTouches`, the sign will be `>` and `<`.
+    // Else, `>=` and `<=`.
+    for (0..3) |i| {
+        if (min0[i] >= max1[i]) return false;
+        if (max0[i] <= min1[i]) return false;
+    }
+    return true;
 }

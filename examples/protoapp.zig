@@ -6,6 +6,7 @@ const camera = quesam.camera;
 const BspRenderer = quesam.BspDiffLightRenderer;
 const BspRaw = quesam.BspRaw;
 const EntityIterator = quesam.EntityIterator;
+const BspCollisionMap = quesam.CollisionMap;
 
 pub fn main(init: std.process.Init) !void {
     try runRaylibApp(init.gpa, init.io);
@@ -30,6 +31,9 @@ fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
     const bsp = try BspRaw.load(io, allocator, "assets/maps/mytest.bsp");
     defer bsp.unload(allocator);
 
+    const bsp_collision = try BspCollisionMap.init(allocator, &bsp);
+    defer bsp_collision.deinit(allocator);
+
     const bsp_renderer = try BspRenderer.init(allocator, io, bsp);
     defer bsp_renderer.deinit(allocator);
 
@@ -40,6 +44,7 @@ fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
         .up = .init(0, 0, 1), // TODO: Inconsistency up vector between raylib and bsp.
         .target = .init(0, 1, 0),
     };
+    const cam_aabb = rl.BoundingBox{ .min = rl.Vector3.zero().subtractValue(16), .max = rl.Vector3.zero().addValue(16) };
 
     var entity_iter = EntityIterator.init(bsp.entities);
     while (entity_iter.next()) |entity| {
@@ -79,7 +84,27 @@ fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
         const delta = rl.getFrameTime();
 
         rl.updateCamera(&cam, .custom);
-        cam = camera.cameraFreeMove(cam, delta, 8 * 32, .{}); // TODO: BSP scale is too big.
+        var cam_next = camera.cameraFreeMove(cam, delta, 8 * 32, .{}); // TODO: BSP scale is too big.
+        const trace_result = try bsp_collision.traceBox(
+            allocator,
+            .world,
+            .player_solid,
+            0.125,
+            1.0,
+            cam.position.toFloatV().v,
+            cam_next.position.toFloatV().v,
+            cam_aabb.min.toFloatV().v,
+            cam_aabb.max.toFloatV().v,
+        );
+        if (trace_result.collided) {
+            cam_next.position = .init(
+                trace_result.end_position[0],
+                trace_result.end_position[1],
+                trace_result.end_position[2],
+            );
+            cam_next.target = cam.target.add(cam_next.position.subtract(cam.position));
+        }
+        cam = cam_next;
         cam = camera.cameraFreeLook(cam, .{ .sensitivity = 10 });
 
         if (rl.isKeyPressed(.z)) {
@@ -87,7 +112,6 @@ fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
             //cam.target = .init(0, 0, -1);
             cam.target = .init(1, 0, 0);
         }
-
         if (rl.isKeyPressed(.x)) {
             cam.position = cam.position.add(.init(32, 0, 0));
         }
@@ -103,6 +127,14 @@ fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
 
                 rl.clearBackground(.dark_green);
                 bsp_renderer.renderWorldModel();
+
+                rl.drawBoundingBox(
+                    .{
+                        .min = cam.position.add(cam_aabb.min),
+                        .max = cam.position.add(cam_aabb.max),
+                    },
+                    if (trace_result.collided) .red else .blue,
+                );
             }
 
             const pos_print = try std.fmt.allocPrintSentinel(

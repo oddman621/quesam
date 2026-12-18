@@ -101,20 +101,21 @@ pub const BspRawCollisionMap = struct {
         for (0..br.len) |i| {
             const first_side = @as(usize, @intCast(br[i].first_side));
             const end_side = first_side + @as(usize, @intCast(br[i].num_sides));
+            const sides = brush_sides[first_side..end_side];
             brushes[i] = .{
                 .shader_num = br[i].shader_num,
                 .contents = shaders[@intCast(br[i].shader_num)].content_flags,
                 .num_sides = br[i].num_sides,
-                .sides = brush_sides[first_side..end_side],
+                .sides = sides,
                 .mins = .{
-                    -brush_sides[0].plane.signed_dist,
-                    -brush_sides[2].plane.signed_dist,
-                    -brush_sides[4].plane.signed_dist,
+                    -sides[0].plane.signed_dist,
+                    -sides[2].plane.signed_dist,
+                    -sides[4].plane.signed_dist,
                 },
                 .maxs = .{
-                    brush_sides[1].plane.signed_dist,
-                    brush_sides[3].plane.signed_dist,
-                    brush_sides[5].plane.signed_dist,
+                    sides[1].plane.signed_dist,
+                    sides[3].plane.signed_dist,
+                    sides[5].plane.signed_dist,
                 },
             };
         }
