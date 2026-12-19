@@ -16,7 +16,13 @@ pub const BspDiffLightRenderer = struct {
     lightmaps: []rl.Texture,
     surface_meshes: SurfaceMeshes,
 
-    pub fn renderWorldModel(self: BspDiffLightRenderer) void {
+    fn renderModel(
+        self: BspDiffLightRenderer,
+        model_id: usize,
+        model_view: rl.Matrix,
+        proj: rl.Matrix,
+    ) void {
+        const model = self.surface_meshes.getVertexModel(model_id) orelse return;
         gl.rlDrawRenderBatchActive();
 
         gl.rlEnableBackfaceCulling();
@@ -25,18 +31,13 @@ pub const BspDiffLightRenderer = struct {
             gl.rlSetCullFace(@backingInt(gl.rlCullMode.rl_cull_face_back));
             gl.rlDisableBackfaceCulling();
         }
-
-        const view = gl.rlGetMatrixModelview();
-        const proj = gl.rlGetMatrixProjection();
-        self.shader.setShader(proj, view);
+        self.shader.setShader(proj, model_view);
         defer self.shader.unsetShader();
-
         if (!gl.rlEnableVertexArray(self.mesh.vao)) return;
         defer gl.rlDisableVertexArray();
 
-        const world = self.surface_meshes.getVertexModel(0).?;
         const white_texid = gl.rlGetTextureIdDefault();
-        for (world.batch.entries) |entry| {
+        for (model.batch.entries) |entry| {
             const difftex_index = entry.base_material.shader_num;
             const difftex = self.diffuses[@intCast(difftex_index)] orelse continue;
             const lighttex_index = entry.base_material.lightmap_num;
@@ -44,7 +45,7 @@ pub const BspDiffLightRenderer = struct {
             self.shader.setDiffuse(difftex.id);
             self.shader.setLightmap(lighttex_id);
 
-            const offset = world.offset + entry.offset;
+            const offset = model.offset + entry.offset;
             const count = entry.count;
             gl.rlDrawVertexArrayElements(
                 0,
@@ -52,6 +53,35 @@ pub const BspDiffLightRenderer = struct {
                 @ptrFromInt(offset * @sizeOf(u16)),
             );
         }
+    }
+
+    pub fn renderInlineModel(
+        self: BspDiffLightRenderer,
+        model_id: usize,
+        origin: ?rl.Vector3,
+        position: ?rl.Vector3,
+        angle: ?rl.Vector3,
+    ) void {
+        // const model = self.surface_meshes.getVertexModel(model_id) orelse return;
+        const orig = origin orelse rl.Vector3.zero();
+        const pos = orig.add(position orelse rl.Vector3.zero());
+        const ang = angle orelse rl.Vector3.zero();
+        const transform = rl.Matrix
+            .translate(pos.x, pos.y, pos.z)
+            .multiply(rl.Matrix.rotateXYZ(ang));
+        const view = gl.rlGetMatrixModelview();
+        const model_view = transform.multiply(view);
+        const proj = gl.rlGetMatrixProjection();
+
+        self.renderModel(model_id, model_view, proj);
+    }
+
+    // Without any culling
+    pub fn renderWorldModel(self: BspDiffLightRenderer) void {
+        const view = gl.rlGetMatrixModelview();
+        const proj = gl.rlGetMatrixProjection();
+
+        self.renderModel(0, view, proj);
     }
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, bsp: Bsp) !BspDiffLightRenderer {

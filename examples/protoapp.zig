@@ -126,15 +126,45 @@ fn runRaylibApp(allocator: std.mem.Allocator, io: std.Io) !void {
                 defer rl.endMode3D();
 
                 rl.clearBackground(.dark_green);
-                bsp_renderer.renderWorldModel();
+                // bsp_renderer.renderWorldModel();
+                bsp_renderer.renderInlineModel(0, null, null, null);
+                // bsp_renderer.renderInlineModel(1, null, null, null);
+                // bsp_renderer.renderInlineModel(2, null, null, null);
+                // bsp_renderer.renderInlineModel(3, null, null, null);
 
-                rl.drawBoundingBox(
-                    .{
-                        .min = cam.position.add(cam_aabb.min),
-                        .max = cam.position.add(cam_aabb.max),
-                    },
-                    if (trace_result.collided) .red else .blue,
-                );
+                var eit = EntityIterator.init(bsp.entities);
+                while (eit.next()) |ent| {
+                    var model_id: ?usize = null;
+                    var origin: ?rl.Vector3 = null;
+                    var entity = ent;
+                    while (entity.next()) |dir| {
+                        if (std.mem.eql(u8, dir.key, "model")) {
+                            if (dir.value[0] == '*') {
+                                model_id = std.fmt.parseInt(usize, dir.value[1..], 10) catch continue;
+                            }
+                        } else if (std.mem.eql(u8, dir.key, "origin")) {
+                            var it = std.mem.tokenizeScalar(u8, dir.value, ' ');
+                            const x_str = it.next() orelse continue;
+                            const y_str = it.next() orelse continue;
+                            const z_str = it.next() orelse continue;
+                            const x = std.fmt.parseFloat(f32, x_str) catch continue;
+                            const y = std.fmt.parseFloat(f32, y_str) catch continue;
+                            const z = std.fmt.parseFloat(f32, z_str) catch continue;
+                            origin = .init(x, y, z);
+                        }
+                    }
+                    if (model_id) |id| {
+                        bsp_renderer.renderInlineModel(id, origin, null, null);
+                    }
+                }
+
+                // rl.drawBoundingBox(
+                //     .{
+                //         .min = cam.position.add(cam_aabb.min),
+                //         .max = cam.position.add(cam_aabb.max),
+                //     },
+                //     if (trace_result.collided) .red else .blue,
+                // );
             }
 
             const pos_print = try std.fmt.allocPrintSentinel(
