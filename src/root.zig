@@ -1,7 +1,6 @@
 const std = @import("std");
 
 pub const rl = @import("raylib");
-pub const camera = @import("rl/camera.zig");
 pub const BspDiffLightRenderer = @import("rl/custom_render/bsp_raw_render.zig").BspDiffLightRenderer;
 const bsp = @import("bsp");
 pub const BspRaw = bsp.BspRaw;
