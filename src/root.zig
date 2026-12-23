@@ -7,6 +7,7 @@ pub const BspRaw = bsp.BspRaw;
 pub const SurfaceMeshes = bsp.SurfaceMeshes;
 pub const CollisionMap = bsp.CollisionMap;
 pub const EntityIterator = bsp.EntityIterator;
+pub const DirectiveIterator = bsp.DirectiveIterator;
 
 // Do not use, These should be refactored,
 // pub const janet = @import("janet");

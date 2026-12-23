@@ -28,7 +28,7 @@ const CurlyBracedDirectivesIterator = struct {
 };
 
 const Directive = struct { key: []const u8, value: []const u8 };
-const DirectiveIterator = struct {
+pub const DirectiveIterator = struct {
     line_iter: std.mem.TokenIterator(u8, .scalar),
     fn init(directives_string: []const u8) DirectiveIterator {
         return .{

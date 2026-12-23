@@ -1,11 +1,162 @@
 const std = @import("std");
 const quesam = @import("quesam");
 const rl = quesam.rl;
-const cam = quesam.camera;
 const BspRaw = quesam.BspRaw;
 const EntityIterator = quesam.EntityIterator;
+const DirectiveIterator = quesam.DirectiveIterator;
 const BspCollisionMap = quesam.CollisionMap;
 const BspRenderer = quesam.BspDiffLightRenderer;
+
+pub const Transform = struct {
+    position: rl.Vector3 = .zero(),
+    euler_degrees: [3]f32 = @splat(0),
+
+    fn getQuaternion(euler_degrees: [3]f32) rl.Quaternion {
+        return rl.Quaternion.fromEuler(
+            std.math.degreesToRadians(euler_degrees[0]),
+            std.math.degreesToRadians(euler_degrees[2]),
+            std.math.degreesToRadians(euler_degrees[1]),
+        );
+    }
+
+    fn getForward(self: Transform) rl.Vector3 {
+        return rl.Vector3.init(0, 1, 0).rotateByQuaternion(getQuaternion(self.euler_degrees));
+    }
+
+    fn getRight(self: Transform) rl.Vector3 {
+        return rl.Vector3.init(1, 0, 0).rotateByQuaternion(getQuaternion(self.euler_degrees));
+    }
+
+    fn getUp(_: Transform) rl.Vector3 {
+        return rl.Vector3.init(0, 0, 1);
+    }
+
+    fn makeCamera(self: Transform) rl.Camera {
+        return .{
+            .fovy = 45,
+            .position = self.position,
+            .projection = .perspective,
+            .up = .init(0, 0, 1),
+            .target = self.position.add(self.getForward()),
+        };
+    }
+
+    fn rotate(self: *Transform, dpitch: f32, dyaw: f32) void {
+        self.euler_degrees[0] = std.math.clamp(self.euler_degrees[0] + dpitch, -89.9, 89.9);
+        self.euler_degrees[1] += dyaw;
+    }
+};
+
+pub const Entity = struct {
+    // Data from Directive
+    kind: EntityKind = .undefined,
+    origin: [3]f32 = @splat(0),
+    angle: f32 = 0,
+    model: union(enum) {
+        id: usize,
+        path: []const u8,
+    } = undefined,
+
+    // Data from... Indirective
+    mins: [3]f32 = undefined,
+    maxs: [3]f32 = undefined,
+
+    // Runtime Data
+    transform: Transform = .{},
+    speed: f32 = undefined,
+
+    pub fn init(iter: DirectiveIterator) Entity {
+        var entity = Entity{};
+        var it = iter;
+        while (it.next()) |directive| {
+            if (std.mem.eql(u8, directive.key, "classname")) {
+                entity.kind = std.meta.stringToEnum(EntityKind, directive.value) orelse .unknown;
+            } else if (std.mem.eql(u8, directive.key, "origin")) {
+                var i = std.mem.tokenizeScalar(u8, directive.value, ' ');
+                const x_str = i.next() orelse continue;
+                const y_str = i.next() orelse continue;
+                const z_str = i.next() orelse continue;
+                entity.origin = .{
+                    std.fmt.parseFloat(f32, x_str) catch continue,
+                    std.fmt.parseFloat(f32, y_str) catch continue,
+                    std.fmt.parseFloat(f32, z_str) catch continue,
+                };
+            } else if (std.mem.eql(u8, directive.key, "model")) {
+                if (directive.value[0] == '*') {
+                    entity.model = .{
+                        .id = std.fmt.parseUnsigned(
+                            usize,
+                            directive.value[1..],
+                            0,
+                        ) catch continue,
+                    };
+                } else {
+                    entity.model = .{ .path = directive.value };
+                }
+            } else if (std.mem.eql(u8, directive.key, "angle")) {
+                entity.angle = std.fmt.parseFloat(f32, directive.value) catch continue;
+            }
+        }
+        return entity;
+    }
+};
+pub const EntityKind = enum {
+    undefined, // classname is undefined
+    unknown, // classname exists but unknown
+    player,
+    info_player_start,
+    func_door,
+};
+
+pub fn EntityPoolStatic(comptime N: usize) type {
+    const BitSet = std.bit_set.Static(N);
+    return struct {
+        entities: [N]Entity = undefined,
+        occupied: BitSet = .empty,
+        kinds: std.enums.EnumArray(EntityKind, BitSet) = .initFill(.empty),
+
+        pub fn spawn(self: *@This(), entity: Entity) !usize {
+            const id = self.occupied.complement().findFirstSet() orelse return error.OutOfSlots;
+            self.entities[id] = entity;
+            self.occupied.set(id);
+            self.kinds.getPtr(entity.kind).set(id);
+            return id;
+        }
+        pub fn despawn(self: *@This(), id: usize) void {
+            if (!self.occupied.isSet(id)) return;
+            self.occupied.unset(id);
+            for (self.kinds.values) |bitset| {
+                bitset.unset(id);
+            }
+        }
+
+        pub fn getPtrConst(self: *const @This(), id: usize) ?*const Entity {
+            if (!self.occupied.isSet(id)) return null;
+            return &self.entities[id];
+        }
+        pub fn getPtr(self: *@This(), id: usize) ?*Entity {
+            if (!self.occupied.isSet(id)) return null;
+            return &self.entities[id];
+        }
+        pub fn getPtrKindFirst(self: *@This(), kind: EntityKind) ?*Entity {
+            if (self.kinds.get(kind).findFirstSet()) |id| {
+                return &self.entities[id];
+            } else {
+                return null;
+            }
+        }
+        pub fn getPtrConstKindFirst(self: *const @This(), kind: EntityKind) ?*const Entity {
+            if (self.kinds.get(kind).findFirstSet()) |id| {
+                return &self.entities[id];
+            } else {
+                return null;
+            }
+        }
+        pub fn kindIterator(self: *const @This(), kind: EntityKind) BitSet.Iterator(.{}) {
+            return self.kinds.getPtrConst(kind).iterator(.{});
+        }
+    };
+}
 
 pub const UserKeyInput = struct {
     move_forward: rl.KeyboardKey = .w,
@@ -51,53 +202,15 @@ pub const UserMouseMotion = struct {
     }
 };
 
-const TestPlayer = struct {
-    mins: [3]f32 = @splat(-16),
-    maxs: [3]f32 = @splat(16),
-    position: rl.Vector3 = .zero(),
-    euler_degrees: [3]f32 = @splat(0),
-    speed: f32 = 8 * 32,
-
-    fn makeCamera(self: *const TestPlayer) rl.Camera {
-        return .{
-            .fovy = 45,
-            .position = self.position,
-            .projection = .perspective,
-            .up = .init(0, 0, 1),
-            .target = self.position.add(self.getForward()),
-        };
-    }
-
-    fn getQuaternion(self: *const TestPlayer) rl.Quaternion {
-        return rl.Quaternion.fromEuler(
-            std.math.degreesToRadians(self.euler_degrees[0]),
-            std.math.degreesToRadians(self.euler_degrees[2]),
-            std.math.degreesToRadians(self.euler_degrees[1]),
-        );
-    }
-
-    fn getForward(self: *const TestPlayer) rl.Vector3 {
-        return rl.Vector3.init(0, 1, 0).rotateByQuaternion(self.getQuaternion());
-    }
-
-    fn getUp(self: *const TestPlayer) rl.Vector3 {
-        //return rl.Vector3.init(0, 0, 1).rotateByQuaternion(self.getQuaternion());
-        _ = self;
-        return rl.Vector3.init(0, 0, 1);
-    }
-
-    fn getRight(self: *const TestPlayer) rl.Vector3 {
-        return rl.Vector3.init(1, 0, 0).rotateByQuaternion(self.getQuaternion());
-    }
-};
-
 pub const TestGameClient = struct {
     bsp: BspRaw,
     collision_map: BspCollisionMap,
     renderer: BspRenderer,
-    key_input: UserKeyInput,
-    mouse_motion: UserMouseMotion,
-    player: TestPlayer,
+    key_input: UserKeyInput = .{},
+    mouse_motion: UserMouseMotion = .{},
+    entities: EntityPoolStatic(1024) = .{},
+
+    player_id: usize,
 
     pub fn init(io: std.Io, allocator: std.mem.Allocator, bsp_file_path: []const u8) !TestGameClient {
         const bsp = try BspRaw.load(io, allocator, bsp_file_path);
@@ -105,42 +218,36 @@ pub const TestGameClient = struct {
         const collision_map = try BspCollisionMap.init(allocator, &bsp);
         errdefer collision_map.deinit(allocator);
         const renderer = try BspRenderer.init(allocator, io, bsp);
+        errdefer renderer.deinit(allocator);
+
+        // init entities
+        var entities = EntityPoolStatic(1024){};
+        var ent_iter = EntityIterator.init(bsp.entities);
+        while (ent_iter.next()) |directives| {
+            _ = try entities.spawn(.init(directives));
+        }
+
+        const player_pos: rl.Vector3 = if (entities.getPtrKindFirst(.info_player_start)) |entity| .init(
+            entity.origin[0],
+            entity.origin[1],
+            entity.origin[2],
+        ) else .zero();
+
+        const player_id = try entities.spawn(.{
+            .kind = .player,
+            .mins = @splat(-16),
+            .maxs = @splat(16),
+            .transform = .{ .position = player_pos },
+            .speed = 8 * 32,
+        });
 
         return .{
             .bsp = bsp,
             .collision_map = collision_map,
             .renderer = renderer,
-            .key_input = .{},
-            .mouse_motion = .{},
-            .player = .{
-                .position = findStartPoint(bsp.entities) orelse rl.Vector3.zero(),
-            },
+            .entities = entities,
+            .player_id = player_id,
         };
-    }
-
-    pub fn update(self: *TestGameClient, delta: f32) void {
-        // Player Rotation
-        const dy = self.mouse_motion.getYawDelta();
-        const dp = self.mouse_motion.getPitchDelta();
-        self.player.euler_degrees[0] = std.math.clamp(self.player.euler_degrees[0] + dp, -89.0, 89.0);
-        self.player.euler_degrees[1] += dy;
-
-        // Player Movement
-        const forward_move = self.player.getForward().scale(self.key_input.getInputForward());
-        const right_move = self.player.getRight().scale(self.key_input.getInputRight());
-        const up_move = self.player.getUp().scale(self.key_input.getInputUp());
-        const movement_delta = forward_move.add(right_move).add(up_move).scale(self.player.speed * delta);
-        //self.player.position = self.player.position.add(movement_delta);
-        self.movePlayer(1024 * 64, movement_delta) catch @panic("Out of buffer");
-    }
-
-    pub fn draw(self: *const TestGameClient) void {
-        const camera = self.player.makeCamera();
-        rl.beginMode3D(camera);
-        defer rl.endMode3D();
-
-        rl.clearBackground(.dark_green);
-        self.renderer.renderWorldModel();
     }
 
     pub fn deinit(self: *const TestGameClient, allocator: std.mem.Allocator) void {
@@ -149,15 +256,54 @@ pub const TestGameClient = struct {
         self.bsp.unload(allocator);
     }
 
-    fn movePlayer(self: *TestGameClient, comptime buf_size: usize, movement_delta: rl.Vector3) !void {
-        var buf: [buf_size]u8 = undefined;
+    pub fn update(self: *TestGameClient, delta: f32) void {
+        self.updatePlayer(delta);
+    }
+
+    pub fn draw(self: *const TestGameClient) void {
+        const player = self.entities.getPtrConstKindFirst(.player) orelse return;
+        const camera = player.transform.makeCamera();
+        rl.beginMode3D(camera);
+        defer rl.endMode3D();
+
+        rl.clearBackground(.dark_green);
+        self.renderer.renderWorldModel();
+
+        var door_iter = self.entities.kindIterator(.func_door);
+        while (door_iter.next()) |entity_id| {
+            const entity = self.entities.getPtrConst(entity_id) orelse {
+                std.log.err("Can't find func_door {d}", .{entity_id});
+                @panic("Failed to get func_door entity.");
+            };
+            const origin: rl.Vector3 = .init(entity.origin[0], entity.origin[1], entity.origin[2]);
+            if (entity.model == .id) {
+                const id = entity.model.id;
+                self.renderer.renderInlineModel(id, origin, null, null);
+            }
+        }
+    }
+
+    fn updatePlayer(self: *TestGameClient, delta: f32) void {
+        const player = self.entities.getPtrKindFirst(.player) orelse return;
+
+        // Player Rotation
+        const dy = self.mouse_motion.getYawDelta();
+        const dp = self.mouse_motion.getPitchDelta();
+        player.transform.rotate(dp, dy);
+
+        // Player Movement
+        const forward_move = player.transform.getForward().scale(self.key_input.getInputForward());
+        const right_move = player.transform.getRight().scale(self.key_input.getInputRight());
+        const up_move = player.transform.getUp().scale(self.key_input.getInputUp());
+        const movement_delta = forward_move.add(right_move).add(up_move).scale(player.speed * delta);
+        var buf: [1024 * 64]u8 = undefined;
         var fba = std.heap.FixedBufferAllocator.init(buf[0..]);
         const allocator = fba.allocator();
 
-        const start = self.player.position.toFloatV().v;
-        const end = self.player.position.add(movement_delta).toFloatV().v;
+        const start = player.transform.position.toFloatV().v;
+        const end = player.transform.position.add(movement_delta).toFloatV().v;
 
-        const result = try self.collision_map.traceBox(
+        const result = self.collision_map.traceBox(
             allocator,
             .world,
             .player_solid,
@@ -165,42 +311,13 @@ pub const TestGameClient = struct {
             1.0,
             start,
             end,
-            self.player.mins,
-            self.player.maxs,
-        );
-        self.player.position = rl.Vector3.init(
+            player.mins,
+            player.maxs,
+        ) catch @panic("Out of buffer");
+        player.transform.position = rl.Vector3.init(
             result.end_position[0],
             result.end_position[1],
             result.end_position[2],
         );
-    }
-
-    fn findStartPoint(entities_str: []const u8) ?rl.Vector3 {
-        var entity_iter = EntityIterator.init(entities_str);
-        while (entity_iter.next()) |entity| {
-            var directive_iter = entity;
-            var classname: ?[]const u8 = null;
-            var origin: ?[3]f32 = null;
-            while (directive_iter.next()) |directive| {
-                if (std.mem.eql(u8, directive.key, "classname")) {
-                    classname = directive.value;
-                } else if (std.mem.eql(u8, directive.key, "origin")) {
-                    var it = std.mem.tokenizeScalar(u8, directive.value, ' ');
-                    const x_str = it.next() orelse continue;
-                    const y_str = it.next() orelse continue;
-                    const z_str = it.next() orelse continue;
-                    const x = std.fmt.parseFloat(f32, x_str) catch continue;
-                    const y = std.fmt.parseFloat(f32, y_str) catch continue;
-                    const z = std.fmt.parseFloat(f32, z_str) catch continue;
-                    origin = .{ x, y, z };
-                }
-            }
-            const name = classname orelse continue;
-            const orig = origin orelse continue;
-            if (std.mem.eql(u8, name, "info_player_start")) {
-                return .init(orig[0], orig[1], orig[2]);
-            }
-        }
-        return null;
     }
 };
