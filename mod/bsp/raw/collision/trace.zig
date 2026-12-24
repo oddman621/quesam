@@ -8,7 +8,8 @@ const CollisionLeafBrush = data.CollisionLeafBrush;
 const CollisionPlane = data.CollisionPlane;
 const SurfaceFlags = data.SurfaceFlags;
 const ContentsFlags = data.ContentsFlags;
-const CollisionModel = data.CollisionModel;
+const CollisionType = data.CollisionType;
+const matrix = @import("matrix_cm.zig");
 
 pub const TraceResult = struct {
     collided: bool,
@@ -21,7 +22,7 @@ pub const TraceResult = struct {
     normal: ?[3]f32,
     fraction: f32,
 
-    pub inline fn noCollision(end: [3]f32) TraceResult {
+    pub fn noCollision(end: [3]f32) TraceResult {
         return .{
             .collided = false,
             .surface_flags = null,
@@ -49,9 +50,8 @@ pub fn traceBox(
     lmaxs: [3]f32,
     epsilon: f32, // default is 0.125
     side_margin: f32, // default is 1.0
-    model: CollisionModel,
+    model: CollisionType,
 ) !TraceResult {
-    if (model != .world) return error.WorldCollisionOnly; // TODO
     const offsets = [3]f32{
         (lmins[0] + lmaxs[0]) / 2,
         (lmins[1] + lmaxs[1]) / 2,
@@ -78,23 +78,150 @@ pub fn traceBox(
         end[2] + offsets[2],
     };
 
-    var result = try traceBoxThroughTree(
-        allocator,
-        nodes,
-        leaves,
-        leafbrushes,
-        brushes,
-        mask,
-        cstart,
-        cend,
-        clmins,
-        clmaxs,
-        epsilon, // default: 0.125
-        side_margin, // default: 1.0
-    );
+    switch (model) {
+        .world => {
+            var result = try traceBoxThroughTree(
+                allocator,
+                nodes,
+                leaves,
+                leafbrushes,
+                brushes,
+                mask,
+                cstart,
+                cend,
+                clmins,
+                clmaxs,
+                epsilon, // default: 0.125
+                side_margin, // default: 1.0
+            );
 
-    result.end_position = float3Lerp(start, end, result.fraction);
-    return result;
+            result.end_position = float3Lerp(start, end, result.fraction);
+            return result;
+        },
+        .inline_model => |m| {
+            const rot = matrix.rotation(m.euler, .yzx);
+            const rel_cstart = [3]f32{
+                cstart[0] - m.position[0],
+                cstart[1] - m.position[1],
+                cstart[2] - m.position[2],
+            };
+            const local_cstart = [3]f32{
+                dotProduct(rot[0], rel_cstart),
+                dotProduct(rot[1], rel_cstart),
+                dotProduct(rot[2], rel_cstart),
+            };
+            const rel_end = [3]f32{
+                cend[0] - m.position[0],
+                cend[1] - m.position[1],
+                cend[2] - m.position[2],
+            };
+            const local_cend = [3]f32{
+                dotProduct(rot[0], rel_end),
+                dotProduct(rot[1], rel_end),
+                dotProduct(rot[2], rel_end),
+            };
+
+            // Broad Test
+            const trace_aabb = getTraceAABB(local_cstart, local_cend, clmins, clmaxs);
+            if (!aabbOverlaps(
+                m.model.mins,
+                m.model.maxs,
+                trace_aabb.mins,
+                trace_aabb.maxs,
+                epsilon,
+            )) return .noCollision(end);
+
+            var result: TraceResult = .noCollision(local_cend);
+            var solid_on_start = false;
+            var solid_on_end = false;
+            var solid_entire = false;
+            for (m.model.brushes) |brush| {
+
+                // Broad Tests
+                const contents_flags: ContentsFlags = @fromBackingInt(brush.contents);
+                if (!contents_flags.andMask(mask).hasAny()) continue;
+                if (!aabbOverlaps(
+                    trace_aabb.mins,
+                    trace_aabb.maxs,
+                    brush.mins,
+                    brush.maxs,
+                    epsilon,
+                )) continue;
+
+                const res = traceBoxThroughBrush(
+                    local_cstart,
+                    local_cend,
+                    clmins,
+                    clmaxs,
+                    &brush,
+                    epsilon,
+                );
+                if (!solid_on_start) solid_on_start = res.solid_on_start;
+                if (!solid_on_end) solid_on_end = res.solid_on_end;
+                if (!solid_entire) solid_entire = res.solid_entire;
+
+                if (res.fraction == 0) {
+                    result = res;
+                    break;
+                } else if (result.fraction > res.fraction) {
+                    result = res;
+                }
+            }
+            result.solid_on_start = solid_on_start;
+            result.solid_on_end = solid_on_end;
+            result.solid_entire = solid_entire;
+            if (result.normal) |n| {
+                result.normal = .{
+                    rot[0][0] * n[0] + rot[1][0] * n[1] + rot[2][0] * n[2],
+                    rot[0][1] * n[0] + rot[1][1] * n[1] + rot[2][1] * n[2],
+                    rot[0][2] * n[0] + rot[1][2] * n[1] + rot[2][2] * n[2],
+                };
+            }
+            result.end_position = float3Lerp(start, end, result.fraction);
+            return result;
+        },
+        .runtime_box => |box| {
+            // Broad Phase
+            if (!box.contents.andMask(mask).hasAny()) return .noCollision(end);
+            const trace_aabb = getTraceAABB(cstart, cend, clmins, clmaxs);
+            if (!aabbOverlaps(
+                trace_aabb.mins,
+                trace_aabb.maxs,
+                box.gmins,
+                box.gmaxs,
+                epsilon,
+            )) return .noCollision(end);
+
+            const planes = aabbMakePlanes(box.gmins, box.gmaxs);
+            const sides: [6]CollisionBrushSide = .{
+                .{ .plane = &planes[0], .surface_flags = 0, .shader_num = 0 },
+                .{ .plane = &planes[1], .surface_flags = 0, .shader_num = 0 },
+                .{ .plane = &planes[2], .surface_flags = 0, .shader_num = 0 },
+                .{ .plane = &planes[3], .surface_flags = 0, .shader_num = 0 },
+                .{ .plane = &planes[4], .surface_flags = 0, .shader_num = 0 },
+                .{ .plane = &planes[5], .surface_flags = 0, .shader_num = 0 },
+            };
+            const brush: CollisionBrush = .{
+                .shader_num = 0,
+                .contents = @backingInt(box.contents),
+                .mins = box.gmins,
+                .maxs = box.gmaxs,
+                .num_sides = 6,
+                .sides = sides[0..],
+            };
+
+            var result = traceBoxThroughBrush(
+                cstart,
+                cend,
+                clmins,
+                clmaxs,
+                &brush,
+                epsilon,
+            );
+            result.end_position = float3Lerp(start, end, result.fraction);
+            return result;
+        },
+    }
 }
 
 const TraceSegment = struct {
@@ -120,7 +247,7 @@ fn traceBoxThroughTree( // `CM_TraceThroughTree` + `CM_TraceThroughLeaf`
 ) !TraceResult {
     if (nodes.len == 0) return .noCollision(end); // This actually means that the collision data is not valid, so maybe this should be an error?
 
-    const broadAABB = getBroadAABB(start, end, lmins, lmaxs); // for broad test
+    const broad_aabb = getTraceAABB(start, end, lmins, lmaxs); // for broad test
     const extent_x, const extent_y, const extent_z = .{
         (lmaxs[0] - lmins[0]) / 2,
         (lmaxs[1] - lmins[1]) / 2,
@@ -165,10 +292,11 @@ fn traceBoxThroughTree( // `CM_TraceThroughTree` + `CM_TraceThroughLeaf`
                 // Broad Tests
                 if (!contents_flags.andMask(mask).hasAny()) continue;
                 if (!aabbOverlaps(
-                    broadAABB.mins,
-                    broadAABB.maxs,
+                    broad_aabb.mins,
+                    broad_aabb.maxs,
                     brush.mins,
                     brush.maxs,
+                    epsilon,
                 )) continue;
 
                 var result = traceBoxThroughBrush(start, end, lmins, lmaxs, brush, epsilon);
@@ -458,7 +586,7 @@ fn getClosest(mins: [3]f32, maxs: [3]f32, normal: [3]f32) [3]f32 {
     };
 }
 
-fn getBroadAABB(
+fn getTraceAABB(
     start: [3]f32,
     end: [3]f32,
     lmins: [3]f32,
@@ -478,6 +606,41 @@ fn getBroadAABB(
     };
 }
 
+fn aabbMakePlanes(mins: [3]f32, maxs: [3]f32) [6]CollisionPlane {
+    return .{
+        .{
+            .normal = .{ -1, 0, 0 },
+            .ty = .neg_x,
+            .signed_dist = -mins[0],
+        },
+        .{
+            .normal = .{ 1, 0, 0 },
+            .ty = .pos_x,
+            .signed_dist = maxs[0],
+        },
+        .{
+            .normal = .{ 0, -1, 0 },
+            .ty = .neg_y,
+            .signed_dist = -mins[1],
+        },
+        .{
+            .normal = .{ 0, 1, 0 },
+            .ty = .pos_y,
+            .signed_dist = maxs[1],
+        },
+        .{
+            .normal = .{ 0, 0, -1 },
+            .ty = .neg_z,
+            .signed_dist = -mins[2],
+        },
+        .{
+            .normal = .{ 0, 0, 1 },
+            .ty = .pos_z,
+            .signed_dist = maxs[2],
+        },
+    };
+}
+
 // Duplicated Functions Belows (collision/static.zig)
 
 fn dotProduct(p0: [3]f32, p1: [3]f32) f32 {
@@ -488,13 +651,13 @@ fn decodeIndex(num: i32) usize {
     return @intCast(-1 - num);
 }
 
-fn aabbOverlaps(min0: [3]f32, max0: [3]f32, min1: [3]f32, max1: [3]f32) bool {
+fn aabbOverlaps(min0: [3]f32, max0: [3]f32, min1: [3]f32, max1: [3]f32, epsilon: f32) bool {
 
     // If you want to make `aabbTouches`, the sign will be `>` and `<`.
     // Else, `>=` and `<=`.
     for (0..3) |i| {
-        if (min0[i] >= max1[i]) return false;
-        if (max0[i] <= min1[i]) return false;
+        if (min0[i] >= max1[i] + epsilon) return false;
+        if (max0[i] <= min1[i] - epsilon) return false;
     }
     return true;
 }

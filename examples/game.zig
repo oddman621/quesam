@@ -51,17 +51,15 @@ pub const Entity = struct {
     // Data from Directive
     kind: EntityKind = .undefined,
     origin: [3]f32 = @splat(0),
-    angle: f32 = 0,
+    angles: [3]f32 = @splat(0),
     model: union(enum) {
         id: usize,
         path: []const u8,
     } = undefined,
 
-    // Data from... Indirective
+    // Runtime Data
     mins: [3]f32 = undefined,
     maxs: [3]f32 = undefined,
-
-    // Runtime Data
     transform: Transform = .{},
     speed: f32 = undefined,
 
@@ -83,18 +81,28 @@ pub const Entity = struct {
                 };
             } else if (std.mem.eql(u8, directive.key, "model")) {
                 if (directive.value[0] == '*') {
-                    entity.model = .{
-                        .id = std.fmt.parseUnsigned(
-                            usize,
-                            directive.value[1..],
-                            0,
-                        ) catch continue,
-                    };
+                    const id = std.fmt.parseUnsigned(
+                        usize,
+                        directive.value[1..],
+                        0,
+                    ) catch continue;
+                    entity.model = .{ .id = id };
                 } else {
                     entity.model = .{ .path = directive.value };
                 }
             } else if (std.mem.eql(u8, directive.key, "angle")) {
-                entity.angle = std.fmt.parseFloat(f32, directive.value) catch continue;
+                const angle = std.fmt.parseFloat(f32, directive.value) catch continue;
+                entity.angles = .{ 0, angle, 0 };
+            } else if (std.mem.eql(u8, directive.key, "angles")) {
+                var i = std.mem.tokenizeScalar(u8, directive.value, ' ');
+                const x_str = i.next() orelse continue;
+                const y_str = i.next() orelse continue;
+                const z_str = i.next() orelse continue;
+                entity.angles = .{
+                    std.fmt.parseFloat(f32, x_str) catch continue,
+                    std.fmt.parseFloat(f32, y_str) catch continue,
+                    std.fmt.parseFloat(f32, z_str) catch continue,
+                };
             }
         }
         return entity;
@@ -154,6 +162,9 @@ pub fn EntityPoolStatic(comptime N: usize) type {
         }
         pub fn kindIterator(self: *const @This(), kind: EntityKind) BitSet.Iterator(.{}) {
             return self.kinds.getPtrConst(kind).iterator(.{});
+        }
+        pub fn iterator(self: *const @This()) BitSet.Iterator(.{}) {
+            return self.occupied.iterator(.{});
         }
     };
 }
@@ -303,7 +314,7 @@ pub const TestGameClient = struct {
         const start = player.transform.position.toFloatV().v;
         const end = player.transform.position.add(movement_delta).toFloatV().v;
 
-        const result = self.collision_map.traceBox(
+        var result = self.collision_map.traceBox(
             allocator,
             .world,
             .player_solid,
@@ -314,6 +325,35 @@ pub const TestGameClient = struct {
             player.mins,
             player.maxs,
         ) catch @panic("Out of buffer");
+
+        var door_iter = self.entities.kindIterator(.func_door);
+        while (door_iter.next()) |entity_id| {
+            const entity = self.entities.getPtrConst(entity_id) orelse {
+                std.log.err("Can't find func_door {d}", .{entity_id});
+                @panic("Failed to get func_door entity.");
+            };
+            if (entity.model == .id) {
+                const model = self.collision_map.models[entity.model.id];
+                const res = self.collision_map.traceBox(
+                    allocator,
+                    .{ .inline_model = .{
+                        .euler = @splat(0),
+                        .model = model,
+                        .position = entity.origin,
+                    } },
+                    .player_solid,
+                    0.125,
+                    1.0,
+                    start,
+                    end,
+                    player.mins,
+                    player.maxs,
+                ) catch @panic("Out of buffer");
+                if (result.fraction > res.fraction)
+                    result = res;
+            }
+        }
+
         player.transform.position = rl.Vector3.init(
             result.end_position[0],
             result.end_position[1],

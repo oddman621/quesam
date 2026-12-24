@@ -65,10 +65,9 @@ pub const BspDiffLightRenderer = struct {
         // const model = self.surface_meshes.getVertexModel(model_id) orelse return;
         const orig = origin orelse rl.Vector3.zero();
         const pos = orig.add(position orelse rl.Vector3.zero());
-        const ang = angle orelse rl.Vector3.zero();
         const transform = rl.Matrix
-            .translate(pos.x, pos.y, pos.z)
-            .multiply(rl.Matrix.rotateXYZ(ang));
+            .rotateXYZ(angle orelse rl.Vector3.zero())
+            .multiply(.translate(pos.x, pos.y, pos.z));
         const view = gl.rlGetMatrixModelview();
         const model_view = transform.multiply(view);
         const proj = gl.rlGetMatrixProjection();

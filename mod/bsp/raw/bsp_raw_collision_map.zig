@@ -9,6 +9,7 @@ const CollisionPlane = collision_data.CollisionPlane;
 const CollisionNode = collision_data.CollisionNode;
 const CollisionLeaf = collision_data.CollisionLeaf;
 const CollisionModel = collision_data.CollisionModel;
+const CollisionType = collision_data.CollisionType;
 const ContentsFlags = collision_data.ContentsFlags;
 const PlaneAxial = collision_data.PlaneAxial;
 
@@ -27,6 +28,7 @@ pub const BspRawCollisionMap = struct {
     leafbrushes: []const CollisionLeafBrush,
     brushsides: []const CollisionBrushSide,
     brushes: []const CollisionBrush,
+    models: []const CollisionModel,
 
     pub fn init(allocator: std.mem.Allocator, bsp_raw: *const BspRaw) !BspRawCollisionMap {
         const lb = bsp_raw.leaf_brushes;
@@ -98,6 +100,7 @@ pub const BspRawCollisionMap = struct {
 
         const br = bsp_raw.brushes;
         const brushes = try allocator.alloc(CollisionBrush, br.len);
+        errdefer allocator.free(brushes);
         for (0..br.len) |i| {
             const first_side = @as(usize, @intCast(br[i].first_side));
             const end_side = first_side + @as(usize, @intCast(br[i].num_sides));
@@ -120,6 +123,16 @@ pub const BspRawCollisionMap = struct {
             };
         }
 
+        const md = bsp_raw.models;
+        const models = try allocator.alloc(CollisionModel, md.len);
+        for (0..md.len) |i| {
+            models[i] = .{
+                .brushes = brushes[md[i].first_brush .. md[i].first_brush + md[i].num_brushes],
+                .mins = md[i].mins,
+                .maxs = md[i].maxs,
+            };
+        }
+
         return .{
             .shaders = shaders,
             .leaves = leaves,
@@ -128,10 +141,12 @@ pub const BspRawCollisionMap = struct {
             .nodes = nodes,
             .brushsides = brush_sides,
             .brushes = brushes,
+            .models = models,
         };
     }
 
     pub fn deinit(self: *const BspRawCollisionMap, allocator: std.mem.Allocator) void {
+        allocator.free(self.models);
         allocator.free(self.brushes);
         allocator.free(self.brushsides);
         allocator.free(self.nodes);
@@ -144,7 +159,7 @@ pub const BspRawCollisionMap = struct {
     pub fn traceBox(
         self: BspRawCollisionMap,
         allocator: std.mem.Allocator,
-        model: CollisionModel,
+        model: CollisionType,
         mask: ContentsFlags.Mask,
         epsilon: f32,
         side_margin: f32,
@@ -172,7 +187,7 @@ pub const BspRawCollisionMap = struct {
 
     pub fn pointContents(
         self: BspRawCollisionMap,
-        model: CollisionModel,
+        model: CollisionType,
         point: [3]f32,
     ) ContentsFlags {
         return collision_static.pointContents(

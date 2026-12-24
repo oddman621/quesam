@@ -173,8 +173,22 @@ pub const CollisionLeaf = struct {
     num_leaf_surfaces: u32,
 };
 
-pub const CollisionModel = union(enum) {
+pub const CollisionModel = struct {
+    brushes: []const CollisionBrush,
+    mins: [3]f32,
+    maxs: [3]f32,
+};
+
+pub const CollisionType = union(enum) {
     world,
-    inline_model: u32,
-    runtime_box: struct { gmins: [3]f32, gmaxs: [3]f32 },
+    inline_model: struct {
+        model: CollisionModel,
+        position: [3]f32,
+        euler: [3]f32,
+    },
+    runtime_box: struct {
+        gmins: [3]f32,
+        gmaxs: [3]f32,
+        contents: ContentsFlags,
+    },
 };

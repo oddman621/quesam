@@ -7,6 +7,8 @@ const CollisionBrush = data.CollisionBrush;
 const CollisionPlane = data.CollisionPlane;
 const ContentsFlags = data.ContentsFlags;
 const CollisionModel = data.CollisionModel;
+const CollisionType = data.CollisionType;
+const matrix = @import("matrix_cm.zig");
 
 // BOX QUERY
 
@@ -162,34 +164,64 @@ pub fn pointContents(
     leafbrushes: []const CollisionLeafBrush,
     brushes: []const CollisionBrush,
     p: [3]f32,
-    model: CollisionModel,
+    model: CollisionType,
 ) ContentsFlags {
-    if (model != .world) return .{}; // TODO: Only world model case implemented for now.
+    switch (model) {
+        .world => {
+            const leaf_num = pointLeafNum(nodes, p);
+            const leaf = leaves[leaf_num];
 
-    const leaf_num = pointLeafNum(nodes, p);
-    const leaf = leaves[leaf_num];
+            const first: usize = @intCast(leaf.first_leaf_brush);
+            const count: usize = @intCast(leaf.num_leaf_brushes);
 
-    const first: usize = @intCast(leaf.first_leaf_brush);
-    const count: usize = @intCast(leaf.num_leaf_brushes);
-
-    const brush_indices = leafbrushes[first .. first + count];
-    var contents: u32 = 0;
-    for (brush_indices) |brush_index| {
-        const brush = brushes[@as(usize, @intCast(brush_index))];
-
-        var inside = true;
-        for (brush.sides) |side| {
-            const d = dotProduct(side.plane.normal, p) - side.plane.signed_dist;
-            if (d > 0) {
-                inside = false;
-                break;
+            const brush_indices = leafbrushes[first .. first + count];
+            var contents: u32 = 0;
+            for (brush_indices) |brush_index| {
+                const brush = brushes[@as(usize, @intCast(brush_index))];
+                if (isPointInBrush(p, brush)) {
+                    contents |= brush.contents;
+                }
             }
-        }
-        if (inside) {
-            contents |= brush.contents;
+            return @bitCast(contents);
+        },
+        .inline_model => |m| {
+            const rot = matrix.rotation(m.euler, .yzx);
+            const rel_p = [3]f32{
+                p[0] - m.position[0],
+                p[1] - m.position[1],
+                p[2] - m.position[2],
+            };
+            const local_p = [3]f32{
+                dotProduct(rot[0], rel_p),
+                dotProduct(rot[1], rel_p),
+                dotProduct(rot[2], rel_p),
+            };
+
+            if (!aabbOverlaps(m.model.mins, m.model.maxs, local_p, local_p)) return .{};
+
+            var contents: u32 = 0;
+            for (m.model.brushes) |brush| {
+                if (isPointInBrush(local_p, brush)) {
+                    contents |= brush.contents;
+                }
+            }
+            return @bitCast(contents);
+        },
+        .runtime_box => |box| {
+            if (!aabbOverlaps(box.gmins, box.gmaxs, p, p)) return .{};
+            return box.contents.andMask(box.mask);
+        },
+    }
+}
+
+fn isPointInBrush(p: [3]f32, brush: CollisionBrush) bool {
+    for (brush.sides) |side| {
+        const d = dotProduct(side.plane.normal, p) - side.plane.signed_dist;
+        if (d > 0) {
+            return true;
         }
     }
-    return @bitCast(contents);
+    return false;
 }
 
 fn pointLeafNum(nodes: []const CollisionNode, p: [3]f32) usize {
@@ -219,11 +251,11 @@ fn pointLeafNum(nodes: []const CollisionNode, p: [3]f32) usize {
 
 // HELPERS
 
-inline fn decodeIndex(num: i32) usize {
+fn decodeIndex(num: i32) usize {
     return @intCast(-1 - num);
 }
 
-inline fn aabbOverlaps(min0: [3]f32, max0: [3]f32, min1: [3]f32, max1: [3]f32) bool {
+fn aabbOverlaps(min0: [3]f32, max0: [3]f32, min1: [3]f32, max1: [3]f32) bool {
 
     // If you want to make `aabbTouches`, the sign will be `>` and `<`.
     for (0..3) |i| {
@@ -233,6 +265,6 @@ inline fn aabbOverlaps(min0: [3]f32, max0: [3]f32, min1: [3]f32, max1: [3]f32) b
     return true;
 }
 
-inline fn dotProduct(p0: [3]f32, p1: [3]f32) f32 {
+fn dotProduct(p0: [3]f32, p1: [3]f32) f32 {
     return (p0[0] * p1[0]) + (p0[1] * p1[1]) + (p0[2] * p1[2]);
 }
