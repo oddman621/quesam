@@ -127,7 +127,7 @@ pub const VertexModelMap = struct {
     }
 };
 
-pub const BspRawSurfaceMeshes = struct {
+pub const SurfaceGeometry = struct {
     vertices_data: []const u8, // stride: 44 bytes, list: [ F32 * 3, F32 * 2, F32 * 2, F32 * 3, U8 * 4 ]
     meshes: []const ?SurfaceMesh,
     models: []const []const ?SurfaceMesh, // 0 = world, 1.. = inline models
@@ -137,7 +137,7 @@ pub const BspRawSurfaceMeshes = struct {
 
     // When you are collecting pieces of meshes(like world) by PVS.
     pub fn makeCustomBatch(
-        self: BspRawSurfaceMeshes,
+        self: SurfaceGeometry,
         allocator: std.mem.Allocator,
         mesh_indices: []const u32, // u32 indices for BSP compatibility
     ) !VertexIndicesBatch {
@@ -159,24 +159,24 @@ pub const BspRawSurfaceMeshes = struct {
         return .init(allocator, meshes.items);
     }
 
-    pub fn getVerticesData(self: BspRawSurfaceMeshes) []const u8 {
+    pub fn getVerticesData(self: SurfaceGeometry) []const u8 {
         return self.vertices_data;
     }
 
-    pub fn getVertexModelsElements(self: BspRawSurfaceMeshes) []const u16 {
+    pub fn getVertexModelsElements(self: SurfaceGeometry) []const u16 {
         return self.vertex_elements.indices;
     }
 
-    pub fn getVertexModels(self: BspRawSurfaceMeshes) []const VertexModel {
+    pub fn getVertexModels(self: SurfaceGeometry) []const VertexModel {
         return self.vertex_elements.models;
     }
 
-    pub fn getVertexModel(self: BspRawSurfaceMeshes, index: usize) ?VertexModel {
+    pub fn getVertexModel(self: SurfaceGeometry, index: usize) ?VertexModel {
         if (index >= self.vertex_elements.models.len) return null;
         return self.vertex_elements.models[index];
     }
 
-    pub fn init(allocator: std.mem.Allocator, bsp_raw: *const BspRaw) !BspRawSurfaceMeshes {
+    pub fn init(allocator: std.mem.Allocator, bsp_raw: *const BspRaw) !SurfaceGeometry {
         // TODO: Add Patch Vertices, change to ArrayList instead of dupe.
         const vertices_data = try allocator.dupe(u8, std.mem.sliceAsBytes(bsp_raw.draw_vertices));
         errdefer allocator.free(vertices_data);
@@ -258,7 +258,7 @@ pub const BspRawSurfaceMeshes = struct {
         };
     }
 
-    pub fn deinit(self: *const BspRawSurfaceMeshes, allocator: std.mem.Allocator) void {
+    pub fn deinit(self: *const SurfaceGeometry, allocator: std.mem.Allocator) void {
         self.vertex_elements.deinit(allocator);
 
         for (self.model_batches) |batch| {

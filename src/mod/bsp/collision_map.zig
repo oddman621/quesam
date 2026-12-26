@@ -20,7 +20,7 @@ const collision_static = @import("collision/static.zig");
 const collision_trace = @import("collision/trace.zig");
 pub const TraceResult = collision_trace.TraceResult;
 
-pub const BspRawCollisionMap = struct {
+pub const CollisionMap = struct {
     planes: []const CollisionPlane,
     nodes: []const CollisionNode,
     leaves: []const CollisionLeaf,
@@ -30,7 +30,7 @@ pub const BspRawCollisionMap = struct {
     brushes: []const CollisionBrush,
     models: []const CollisionModel,
 
-    pub fn init(allocator: std.mem.Allocator, bsp_raw: *const BspRaw) !BspRawCollisionMap {
+    pub fn init(allocator: std.mem.Allocator, bsp_raw: *const BspRaw) !CollisionMap {
         const lb = bsp_raw.leaf_brushes;
         const leaf_brushes = try allocator.dupe(u32, lb);
         errdefer allocator.free(leaf_brushes);
@@ -145,7 +145,7 @@ pub const BspRawCollisionMap = struct {
         };
     }
 
-    pub fn deinit(self: *const BspRawCollisionMap, allocator: std.mem.Allocator) void {
+    pub fn deinit(self: *const CollisionMap, allocator: std.mem.Allocator) void {
         allocator.free(self.models);
         allocator.free(self.brushes);
         allocator.free(self.brushsides);
@@ -157,7 +157,7 @@ pub const BspRawCollisionMap = struct {
     }
 
     pub fn traceBox(
-        self: BspRawCollisionMap,
+        self: CollisionMap,
         allocator: std.mem.Allocator,
         model: CollisionType,
         mask: ContentsFlags.Mask,
@@ -186,7 +186,7 @@ pub const BspRawCollisionMap = struct {
     }
 
     pub fn pointContents(
-        self: BspRawCollisionMap,
+        self: CollisionMap,
         model: CollisionType,
         point: [3]f32,
     ) ContentsFlags {

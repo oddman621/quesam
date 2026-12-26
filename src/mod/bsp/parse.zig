@@ -1,15 +1,3 @@
-const raw = @import("raw/bsp_raw.zig");
-const cm = @import("raw/bsp_raw_collision_map.zig");
-const sm = @import("raw/bsp_raw_surface_meshes.zig");
-
-pub const BspRaw = raw.BspRaw;
-pub const CollisionMap = cm.BspRawCollisionMap;
-pub const TraceResult = cm.TraceResult;
-pub const SurfaceMeshes = sm.BspRawSurfaceMeshes;
-pub const Batch = sm.VertexIndicesBatch;
-pub const VertexModel = sm.VertexModel;
-pub const VertexModelMap = sm.VertexModelMap;
-
 const std = @import("std");
 
 // pub const StageIterator = CurlyBracedDirectivesIterator;
@@ -68,26 +56,4 @@ fn BraceIterator(comptime open: u8, comptime close: u8) type {
             return self.source[start + 1 .. end];
         }
     };
-}
-
-test {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const bsp = try BspRaw.load(io, allocator, "assets/maps/mytest.bsp");
-    defer bsp.unload(allocator);
-
-    const bsp_meshes = try SurfaceMeshes.init(allocator, &bsp);
-    defer bsp_meshes.deinit(allocator);
-
-    std.debug.print("Entities:\n{s}\n\n", .{bsp.entities});
-
-    var entity_iter = EntityIterator.init(bsp.entities);
-    while (entity_iter.next()) |entity| {
-        std.debug.print("Entities:\n", .{});
-        var directive_iter = entity;
-        while (directive_iter.next()) |directive| {
-            std.debug.print("  \"{s}\" : \"{s}\"\n", .{ directive.key, directive.value });
-        }
-    }
 }

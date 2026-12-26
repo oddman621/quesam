@@ -26,27 +26,27 @@ pub fn build(b: *std.Build) void {
     quesam.addImport("raylib", raylib);
     quesam.addImport("raygui", raygui);
 
-    // Janet
-    const janet = b.createModule(.{
-        .root_source_file = b.path("mod/janet/root.zig"),
-        .link_libc = true,
-    });
-    janet.addIncludePath(b.path("mod/janet/c_src"));
-    janet.addCSourceFile(.{
-        .file = b.path("mod/janet/c_src/janet.c"),
-        .flags = &.{"-std=c99"},
-    });
-    if (target.result.os.tag == .windows) {
-        janet.linkSystemLibrary("psapi", .{ .use_pkg_config = .no });
-        janet.linkSystemLibrary("ws2_32", .{ .use_pkg_config = .no });
-        janet.linkSystemLibrary("mswsock", .{ .use_pkg_config = .no });
-    }
+    // // Janet
+    // const janet = b.createModule(.{
+    //     .root_source_file = b.path("mod/janet/root.zig"),
+    //     .link_libc = true,
+    // });
+    // janet.addIncludePath(b.path("mod/janet/c_src"));
+    // janet.addCSourceFile(.{
+    //     .file = b.path("mod/janet/c_src/janet.c"),
+    //     .flags = &.{"-std=c99"},
+    // });
+    // if (target.result.os.tag == .windows) {
+    //     janet.linkSystemLibrary("psapi", .{ .use_pkg_config = .no });
+    //     janet.linkSystemLibrary("ws2_32", .{ .use_pkg_config = .no });
+    //     janet.linkSystemLibrary("mswsock", .{ .use_pkg_config = .no });
+    // }
 
-    quesam.addImport("janet", janet);
+    // quesam.addImport("janet", janet);
 
     // bsp
     const bsp = b.createModule(.{
-        .root_source_file = b.path("mod/bsp/root.zig"),
+        .root_source_file = b.path("src/mod/bsp/root.zig"),
         .target = target,
     });
     quesam.addImport("bsp", bsp);
