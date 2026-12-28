@@ -4,7 +4,7 @@ const gl = rl.gl;
 
 const bsp_mod = @import("bsp");
 const Bsp = bsp_mod.BspRaw;
-const SurfaceMeshes = bsp_mod.SurfaceMeshes;
+const RenderGeometry = bsp_mod.RenderGeometry;
 
 const Mesh = @import("mesh.zig").GlMesh;
 const DiffLightShader = @import("shader.zig").GlDiffLightShader;
@@ -14,7 +14,7 @@ pub const BspDiffLightRenderer = struct {
     shader: DiffLightShader,
     diffuses: []?rl.Texture,
     lightmaps: []rl.Texture,
-    surface_meshes: SurfaceMeshes,
+    render_geometry: RenderGeometry,
 
     fn renderModel(
         self: BspDiffLightRenderer,
@@ -22,7 +22,10 @@ pub const BspDiffLightRenderer = struct {
         model_view: rl.Matrix,
         proj: rl.Matrix,
     ) void {
-        const model = self.surface_meshes.getVertexModel(model_id) orelse return;
+        const model = self.render_geometry.getModel(model_id) orelse return;
+
+        // Prepare
+
         gl.rlDrawRenderBatchActive();
 
         gl.rlEnableBackfaceCulling();
@@ -37,14 +40,14 @@ pub const BspDiffLightRenderer = struct {
         defer gl.rlDisableVertexArray();
 
         const white_texid = gl.rlGetTextureIdDefault();
-        for (model.batch.entries) |entry| {
-            const difftex_index = entry.base_material.shader_num;
+        for (model.entries) |entry| {
+            const difftex_index = entry.material.shader_num;
             const difftex = self.diffuses[@intCast(difftex_index)] orelse continue;
-            const lighttex_index = entry.base_material.lightmap_num;
+            const lighttex_index = entry.material.lightmap_num;
             const lighttex_id = if (lighttex_index < 0) white_texid else self.lightmaps[@intCast(lighttex_index)].id;
+
             self.shader.setDiffuse(difftex.id);
             self.shader.setLightmap(lighttex_id);
-
             const offset = model.offset + entry.offset;
             const count = entry.count;
             gl.rlDrawVertexArrayElements(
@@ -84,8 +87,6 @@ pub const BspDiffLightRenderer = struct {
     }
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, bsp: Bsp) !BspDiffLightRenderer {
-        const surface_meshes = try SurfaceMeshes.init(allocator, &bsp);
-
         // Shader
         const shader = try DiffLightShader.init();
         errdefer shader.deinit();
@@ -132,10 +133,20 @@ pub const BspDiffLightRenderer = struct {
         for (lightmap_textures) |lighttex|
             rl.setTextureFilter(lighttex, .bilinear);
 
+        // Rendering Data
+        const render_geometry = try RenderGeometry.init(allocator, bsp);
+        errdefer render_geometry.deinit(allocator);
+        // u32 to u16
+        const element_indices = try allocator.alloc(u16, render_geometry.model_indices.len);
+        defer allocator.free(element_indices);
+        for (render_geometry.model_indices, element_indices) |idx, *element_index| {
+            element_index.* = @intCast(idx);
+        }
+
         // Bsp GlMesh
         const mesh = try Mesh.init(.{
-            .vertex_data = surface_meshes.vertices_data,
-            .element_indices = surface_meshes.vertex_elements.indices,
+            .vertex_data = std.mem.sliceAsBytes(render_geometry.vertices),
+            .element_indices = element_indices,
             .vertex_dynamic = false,
             .element_dynamic = false,
             .stride = 44,
@@ -183,12 +194,12 @@ pub const BspDiffLightRenderer = struct {
             .shader = shader,
             .diffuses = diffuse_textures,
             .lightmaps = lightmap_textures,
-            .surface_meshes = surface_meshes,
+            .render_geometry = render_geometry,
         };
     }
 
     pub fn deinit(self: *const BspDiffLightRenderer, allocator: std.mem.Allocator) void {
-        self.surface_meshes.deinit(allocator);
+        self.render_geometry.deinit(allocator);
         for (self.diffuses) |difftex| {
             if (difftex) |t| rl.unloadTexture(t);
         }
