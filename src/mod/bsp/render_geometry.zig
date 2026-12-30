@@ -79,7 +79,7 @@ pub const RenderGeometry = struct {
         allocator.free(self.vertices);
     }
 
-    pub fn makeCustomModel(self: RenderGeometry, allocator: std.mem.Allocator, collected_indices: []u32) !CustomModel {
+    pub fn makeCustomModel(self: RenderGeometry, allocator: std.mem.Allocator, collected_indices: []const u32) !CustomModel {
         var indices = std.ArrayList(u32).empty;
         defer indices.deinit(allocator);
 
@@ -90,7 +90,7 @@ pub const RenderGeometry = struct {
         defer visited.deinit(allocator);
 
         for (collected_indices) |i| {
-            if (i >= visited.count()) continue;
+            if (i >= visited.bit_length) continue;
             if (visited.isSet(i)) continue;
             visited.set(i);
             if (self.surface_entries[i]) |entry|
