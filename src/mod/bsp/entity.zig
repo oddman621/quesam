@@ -11,7 +11,7 @@ pub const EntityKind = enum {
     func_door,
 };
 
-pub fn Entity(comptime Data: type) type {
+pub fn Entity(comptime Data: type, comptime Tag: type) type {
     return struct {
         classname: []const u8 = "",
         kind: EntityKind = .undefined,
@@ -22,7 +22,8 @@ pub fn Entity(comptime Data: type) type {
             path: []const u8,
         } = undefined,
 
-        runtime: Data = .{},
+        data: Data = .{},
+        tag_set: std.enums.EnumSet(Tag) = .empty,
 
         pub const default = @This(){};
         pub const default_runtime = @This(){ .kind = .runtime };
@@ -72,19 +73,26 @@ pub fn Entity(comptime Data: type) type {
                     std.log.warn("Undefined Key: {s}", .{directive.key});
                 }
             }
+            if (entity.kind == .undefined) {
+                std.log.warn("classname undefined.", .{});
+            }
+            if (entity.kind == .unknown) {
+                std.log.warn("unknown classname: {s}", .{entity.classname});
+            }
 
             return entity;
         }
     };
 }
 
-pub fn EntityPoolStatic(comptime T: type, comptime N: usize) type {
+pub fn EntityPoolStatic(comptime T: type, comptime E: type, comptime N: usize) type {
     const BitSet = std.bit_set.Static(N);
-    const EntityT = Entity(T);
+    const EntityTE = Entity(T, E);
     return struct {
-        entities: [N]EntityT = undefined,
+        entities: [N]EntityTE = undefined,
         occupied: BitSet = .empty,
         kinds: std.enums.EnumArray(EntityKind, BitSet) = .initFill(.empty),
+        tags: std.enums.EnumArray(E, BitSet) = .initFill(.empty),
 
         pub const empty = @This(){};
 
@@ -104,17 +112,37 @@ pub fn EntityPoolStatic(comptime T: type, comptime N: usize) type {
             return self.spawn(.default_runtime);
         }
 
-        pub fn spawnRuntime(self: *@This(), data: T) !usize {
+        pub fn addTag(self: *@This(), id: usize, tag: E) !void {
+            var ent = self.getPtr(id) orelse return error.InvalidID;
+            ent.tag_set.insert(tag);
+            self.tags.getPtr(tag).set(id);
+        }
+
+        pub fn removeTag(self: *@This(), id: usize, tag: E) !void {
+            var ent = self.getPtr(id) orelse return error.InvalidID;
+            ent.tag_set.remove(tag);
+            self.tags.getPtr(tag).unset(id);
+        }
+
+        pub fn spawnRuntime(self: *@This(), data: T, tags: []const E) !usize {
             const id = try self.spawnDefaultRuntime();
-            self.entities[id].runtime = data;
+            self.entities[id].data = data;
+            self.entities[id].tag_set = .initMany(tags);
+            for (tags) |tag| {
+                self.tags.getPtr(tag).set(id);
+            }
             return id;
         }
 
-        pub fn spawn(self: *@This(), entity: EntityT) !usize {
+        pub fn spawn(self: *@This(), entity: EntityTE) !usize {
             const id = self.occupied.complement().findFirstSet() orelse return error.OutOfSlots;
             self.entities[id] = entity;
             self.occupied.set(id);
             self.kinds.getPtr(entity.kind).set(id);
+            var tags_it = entity.tag_set.iterator();
+            while (tags_it.next()) |tag| {
+                self.tags.getPtr(tag).set(id);
+            }
             return id;
         }
         pub fn despawn(self: *@This(), id: usize) void {
@@ -123,29 +151,52 @@ pub fn EntityPoolStatic(comptime T: type, comptime N: usize) type {
             for (self.kinds.values) |bitset| {
                 bitset.unset(id);
             }
+            for (self.tags.values) |bitset| {
+                bitset.unset(id);
+            }
         }
 
-        pub fn getPtrConst(self: *const @This(), id: usize) ?*const EntityT {
+        pub fn getPtrRuntime(self: *@This(), id: usize) ?*T {
+            const ent = self.getPtr(id) orelse return null;
+            return &ent.data;
+        }
+
+        pub fn getRuntime(self: *const @This(), id: usize) ?T {
+            const ent = self.getPtrConst(id) orelse return null;
+            return ent.data;
+        }
+
+        pub fn getPtrConst(self: *const @This(), id: usize) ?*const EntityTE {
             if (!self.occupied.isSet(id)) return null;
             return &self.entities[id];
         }
-        pub fn getPtr(self: *@This(), id: usize) ?*EntityT {
+        pub fn getPtr(self: *@This(), id: usize) ?*EntityTE {
             if (!self.occupied.isSet(id)) return null;
             return &self.entities[id];
         }
-        pub fn getPtrKindFirst(self: *@This(), kind: EntityKind) ?*EntityT {
+        pub fn getPtrTagFirst(self: *@This(), tag: E) ?*EntityTE {
+            if (self.tags.get(tag).findFirstSet()) |id| {
+                return &self.entities[id];
+            } else {
+                return null;
+            }
+        }
+        pub fn getPtrConstTagFirst(self: *const @This(), tag: E) ?*const EntityTE {
+            return @constCast(self).getPtrTagFirst(tag);
+        }
+        pub fn getPtrKindFirst(self: *@This(), kind: EntityKind) ?*EntityTE {
             if (self.kinds.get(kind).findFirstSet()) |id| {
                 return &self.entities[id];
             } else {
                 return null;
             }
         }
-        pub fn getPtrConstKindFirst(self: *const @This(), kind: EntityKind) ?*const EntityT {
-            if (self.kinds.get(kind).findFirstSet()) |id| {
-                return &self.entities[id];
-            } else {
-                return null;
-            }
+        pub fn getPtrConstKindFirst(self: *const @This(), kind: EntityKind) ?*const EntityTE {
+            return @constCast(self).getPtrKindFirst(kind);
+        }
+
+        pub fn tagIterator(self: *const @This(), tag: E) BitSet.Iterator(.{}) {
+            return self.tags.getPtrConst(tag).iterator(.{});
         }
         pub fn kindIterator(self: *const @This(), kind: EntityKind) BitSet.Iterator(.{}) {
             return self.kinds.getPtrConst(kind).iterator(.{});

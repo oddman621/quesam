@@ -19,8 +19,8 @@ pub const EntityPool = ent.EntityPoolStatic;
 
 const std = @import("std");
 
-pub fn BspLevel(comptime EntityData: type, comptime entity_pool_size: usize) type {
-    const EntPool = EntityPool(EntityData, entity_pool_size);
+pub fn BspLevel(comptime EntityData: type, comptime EntityTags: type, comptime entity_pool_size: usize) type {
+    const EntPool = EntityPool(EntityData, EntityTags, entity_pool_size);
     return struct {
         bsp: BspRaw,
         collision_map: CollisionMap,

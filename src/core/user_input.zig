@@ -35,6 +35,16 @@ pub const UserMouseMotion = struct {
     m_yaw: f32 = 0.022,
     sensitivity: f32 = 3.0,
 
+    pub fn getRelative(_: UserMouseMotion) [2]f32 {
+        const rel = rl.getMouseDelta();
+        return .{ rel.x, rel.y };
+    }
+
+    pub fn getPosition(_: UserMouseMotion) [2]f32 {
+        const pos = rl.getMousePosition();
+        return .{ pos.x, pos.y };
+    }
+
     pub fn getPitchDelta(self: UserMouseMotion) f32 {
         return -rl.getMouseDelta().y * self.m_pitch * self.sensitivity;
     }
